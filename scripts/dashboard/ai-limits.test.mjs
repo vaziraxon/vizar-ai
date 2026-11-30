@@ -121,3 +121,11 @@ test("costs: Claude Haiku / Opus, OpenAI fallback, voice", () => {
   assert.equal(voiceSessionCost("gpt-realtime-2.1-mini", 15 * 60, usage), realtimeMiniTokenCost(usage));
   assert.equal(voiceSessionCost("gpt-realtime-2.1-mini", 60, { ...usage, audio_out: 1e9 }).toFixed(2), "0.20");
 });
+
+test("the question's language is detected for the OpenAI fallback", async () => {
+  const { detectLanguage } = await import("../../src/lib/ai/complexity.ts");
+  assert.equal(detectLanguage("What documents do I need for a South Korea tourist visa?"), "en");
+  assert.equal(detectLanguage("Мне отказали в визе"), "ru");
+  assert.equal(detectLanguage("Shengen vizasi uchun qanday hujjatlar kerak?"), "uz");
+  assert.equal(detectLanguage("Koreya vizasini qanday olsa bo‘ladi"), "uz");
+});

@@ -28,3 +28,13 @@ export function classifyQuestion(question: string): Complexity {
   if ((q.match(/\?/g) ?? []).length >= 3) return "complex";
   return COMPLEX.test(q) ? "complex" : "simple";
 }
+
+export type QuestionLang = "uz" | "ru" | "en";
+
+/** The question's language: Cyrillic → Russian; Uzbek letters or common words → Uzbek; otherwise English */
+export function detectLanguage(question: string): QuestionLang {
+  const q = question.toLowerCase();
+  if (/[а-яё]/.test(q)) return "ru";
+  if (/[‘’ʻʼ]|\b(o'|g')|\b(uchun|qanday|kerak|nima|qancha|qachon|bormi|mumkinmi|viza(si|ni|ga)?|hujjat\w*)\b/.test(q)) return "uz";
+  return "en";
+}

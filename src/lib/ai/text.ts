@@ -1,7 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import { classifyQuestion, type Complexity } from "@/lib/ai/complexity";
+import { classifyQuestion, detectLanguage, type Complexity } from "@/lib/ai/complexity";
 import { TEXT_MODELS, claudeCost, openaiTextCost } from "@/lib/ai/pricing";
 import { SYSTEM_PROMPT, assembleAnswer, createAnswerStream } from "@/lib/knowledge/answer";
 import type { KbReference } from "@/lib/knowledge/types";
@@ -25,6 +25,8 @@ export interface TextResult {
   costUsd: number;
   complexity: Complexity;
 }
+
+const LANG_NAME = { uz: "Uzbek (Latin script)", ru: "Russian", en: "English" } as const;
 
 const hasClaude = () => Boolean(process.env.ANTHROPIC_API_KEY?.trim());
 const hasOpenAI = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -58,7 +60,7 @@ async function answerWithOpenAI(question: string, blocks: Anthropic.Beta.BetaSea
   const res = await openai().responses.create({
     model,
     instructions: `${SYSTEM_PROMPT}\n\nCite the numbered search results you use as [1], [2] right after the sentence they support. Do not cite anything else.\nReply in the language the question is written in (Uzbek, Russian or English), even though the search results are mostly in Uzbek.`,
-    input: `Search results:\n\n${contextText(blocks)}\n\nQuestion: ${question}`,
+    input: `Search results:\n\n${contextText(blocks)}\n\nQuestion: ${question}\n\nWrite the whole answer in ${LANG_NAME[detectLanguage(question)]}.`,
     max_output_tokens: complexity === "complex" ? 6000 : 2500,
   });
   const usage = { input_tokens: res.usage?.input_tokens ?? 0, output_tokens: res.usage?.output_tokens ?? 0, cached_tokens: res.usage?.input_tokens_details?.cached_tokens ?? 0 };
