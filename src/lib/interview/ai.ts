@@ -102,6 +102,7 @@ export async function reviewAnswer(opts: {
       `Current question: ${opts.current.question}`,
       `Applicant's answer: ${opts.current.answer}`,
       `Candidate next questions (choose one id that best follows up on what the applicant said, or null):\n${candidates}`,
+      `Write ALL text fields (every reason, summary, issues, improved_answer, follow_up) in ${LANG[opts.lang]} only.`,
     ].join("\n\n"),
     schema: REVIEW_SCHEMA as unknown as Record<string, unknown>,
     maxTokens: 2500,
@@ -168,7 +169,7 @@ export async function finalReport(opts: { lang: Lang; country: string; visa: str
   const r = await jsonCompletion<PracticeReport>({
     tier: "complex",
     system: `${RULES}\nIf answers are empty, one-word or evasive (e.g. "nothing", "hech qanday"), score low and explain why. Keep each list to at most 4 items.\nWrite every text field in ${LANG[opts.lang]}.`,
-    user: `Interview: ${opts.country}, ${opts.visa}, level ${opts.level}.\n\nTranscript:\n${transcript}`,
+    user: `Interview: ${opts.country}, ${opts.visa}, level ${opts.level}.\n\nTranscript:\n${transcript}\n\nWrite ALL text fields in ${LANG[opts.lang]} only.`,
     schema: REPORT_SCHEMA as unknown as Record<string, unknown>,
     maxTokens: 6000,
   });
