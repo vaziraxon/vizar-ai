@@ -1,10 +1,12 @@
 import { z } from "zod";
-import { adminDb, budgetAllows, getAiSettings } from "@/lib/ai/beta";
+import { adminDb, budgetAllows, cancelText, getAccess, getAiSettings, reserveText, spendSummary } from "@/lib/ai/beta";
+import { resolveAiMode } from "@/lib/ai/mode";
+import { startVoiceCall } from "@/lib/voice/providers";
 import { answerFromBook } from "@/lib/ai/text";
 import { buildContext } from "@/lib/knowledge/answer";
 import { searchKnowledge } from "@/lib/knowledge/search";
 import { evaluateInterview } from "@/lib/voice/evaluate";
-import { sweepTokenMatches } from "@/lib/voice/sessions";
+import { getVoiceStatus, sweepTokenMatches } from "@/lib/voice/sessions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +29,7 @@ const QUESTIONS = {
   fallback: "What documents do I need for a South Korea tourist visa?",
 } as const;
 
-const bodySchema = z.object({ case: z.enum(["simple", "complex", "fallback", "eval"]) });
+const bodySchema = z.object({ case: z.enum(["simple", "complex", "fallback", "eval", "diagnose"]), userId: z.string().uuid().optional() });
 
 export async function POST(request: Request) {
   if (process.env.VERCEL_ENV !== "preview") return new Response("Not found", { status: 404 });
@@ -37,10 +39,32 @@ export async function POST(request: Request) {
   }
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "bad request" }, { status: 400 });
-  if (!(await budgetAllows(db, await getAiSettings(db)))) return Response.json({ error: "budget" }, { status: 429 });
+  if (parsed.data.case !== "diagnose" && !(await budgetAllows(db, await getAiSettings(db)))) return Response.json({ error: "budget" }, { status: 429 });
 
   const started = Date.now();
   const which = parsed.data.case;
+
+  // Replays the server-side decisions for one user (no AI answer is generated;
+  // the voice probe sends a dummy offer, which OpenAI rejects without a session)
+  if (which === "diagnose" && parsed.data.userId) {
+    const userId = parsed.data.userId;
+    const out: Record<string, unknown> = { mode: resolveAiMode() };
+    out.settings = await getAiSettings(db);
+    out.spend = await spendSummary(db);
+    out.access = await getAccess(db, userId);
+    const ticket = await reserveText(userId, "kb_answer");
+    out.textReserve = ticket.ok ? "ok" : ticket.reason;
+    if (ticket.ok) await cancelText(ticket);
+    out.voiceStatus = await getVoiceStatus(userId);
+    try {
+      const sdp = ["v=0", "o=- 0 0 IN IP4 127.0.0.1", "s=-", "t=0 0", ""].join("\r\n");
+      await startVoiceCall({ model: (out.settings as { voice_model: "gpt-realtime-2.1-mini" }).voice_model, sdp, instructions: "probe", language: "en" });
+      out.voiceProbe = "accepted";
+    } catch (e) {
+      out.voiceProbe = e instanceof Error ? e.message.slice(0, 300) : String(e);
+    }
+    return Response.json(out);
+  }
 
   if (which === "eval") {
     const r = await evaluateInterview({
