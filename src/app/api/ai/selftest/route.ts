@@ -68,17 +68,24 @@ export async function POST(request: Request) {
 
   if (which === "eval") {
     const r = await evaluateInterview({
-      language: "uz",
+      language: "en",
+      reportLanguage: "uz",
       countryName: "United States",
       visaLabel: "B1/B2",
       level: "medium",
       transcript: [
-        { role: "officer", text: "Good morning. Why do you want to go to the United States?" },
-        { role: "applicant", text: "Men ikki haftaga Nyu-Yorkka turistik sayohatga bormoqchiman." },
+        { role: "officer", text: "Good morning. What is the purpose of your trip to the United States?" },
+        { role: "applicant", text: "Tourism. I want to visit New York for two weeks." },
         { role: "officer", text: "Who will pay for your trip?" },
-        { role: "applicant", text: "O'zim to'layman, ish joyimdan oylik olaman, jamg'armam ham bor." },
+        { role: "applicant", text: "Me." },
+        { role: "officer", text: "Could you tell me more about how you will pay?" },
+        { role: "applicant", text: "I work in a bank in Tashkent, credit specialist, four years. I have savings." },
+        { role: "officer", text: "Where will you stay?" },
+        { role: "applicant", text: "In Hilton hotel in Man hat and near Times Square, booking is done." },
+        { role: "officer", text: "Do you have relatives in the United States?" },
+        { role: "applicant", text: "No. Actually my brother lives in Chicago, I will stay with him for three months." },
         { role: "officer", text: "Will you come back to Uzbekistan?" },
-        { role: "applicant", text: "Ha, albatta, ishim va oilam shu yerda." },
+        { role: "applicant", text: "Yes, my family is here." },
       ],
     });
     await db.from("ai_usage").insert({ user_id: null, provider: r.provider, feature: "voice_eval", model: r.model, input_tokens: r.inputTokens, output_tokens: r.outputTokens, cost_usd: Number(r.costUsd.toFixed(6)) });

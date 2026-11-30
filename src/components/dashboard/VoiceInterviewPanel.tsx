@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Mic, MicOff, PhoneOff, ShieldAlert, Sparkles } from "lucide-react";
+import { Loader2, Mic, MicOff, PhoneOff, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { VoiceReport, type VoiceReportData } from "@/components/dashboard/VoiceReport";
 import { useFormatDate, useL } from "@/components/i18n/L";
 import { useLanguage } from "@/lib/language-context";
 import { PLAYBOOK_COUNTRIES, PLAYBOOK_LEVELS, type PlaybookLevel } from "@/data/interview-playbook";
@@ -20,16 +21,7 @@ type VisaKind = "tourist" | "student" | "work" | "business";
 type Lang = "uz" | "ru" | "en";
 type Turn = { role: "officer" | "applicant"; text: string };
 type Usage = { audio_in: number; audio_cached: number; audio_out: number; text_in: number; text_cached: number; text_out: number };
-type Evaluation = {
-  overall: number;
-  accuracy: number;
-  coherence: number;
-  summary: string;
-  strengths: string[];
-  mistakes?: string[];
-  improvements: string[];
-  next_steps: string[];
-};
+type Evaluation = VoiceReportData;
 type Status = {
   configured: boolean;
   enabled: boolean;
@@ -77,6 +69,7 @@ export function VoiceInterviewPanel() {
   const [speaking, setSpeaking] = useState<"officer" | "applicant" | null>(null);
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [evalNote, setEvalNote] = useState<string | null>(null);
+  const [result, setResult] = useState<{ secondsUsed: number; answered: number; subtitle: string }>({ secondsUsed: 0, answered: 0, subtitle: "" });
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const micRef = useRef<MediaStream | null>(null);
@@ -180,9 +173,19 @@ export function VoiceInterviewPanel() {
     const res = await fetch("/api/voice/end", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId: id, transcript: transcriptRef.current.slice(0, 300), usage: usageRef.current }),
+      // The report comes back in the site language, whatever language the interview was in
+      body: JSON.stringify({ sessionId: id, transcript: transcriptRef.current.slice(0, 300), usage: usageRef.current, reportLanguage: language }),
     }).catch(() => null);
     const data = res?.ok ? await res.json() : null;
+    setResult({
+      secondsUsed: data?.secondsUsed ?? 0,
+      answered: transcriptRef.current.filter((t) => t.role === "applicant" && t.text.trim().length > 3).length,
+      subtitle: [
+        PLAYBOOK_COUNTRIES.find((c) => c.code === country)?.name[language as Lang] ?? country,
+        l(PLAYBOOK_LEVELS.find((x) => x.key === level)?.label ?? level),
+        LANGS.find((x) => x.key === lang)?.label ?? lang,
+      ].join(" · "),
+    });
     setEvaluation(data?.evaluation ?? null);
     setEvalNote(
       data?.evaluation
@@ -194,8 +197,9 @@ export function VoiceInterviewPanel() {
     sessionRef.current = null;
     setPhase("result");
     void loadStatus();
+    // Settings can't change while a call is live, so these deps don't restart it
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadStatus]);
+  }, [loadStatus, country, level, lang, language, l]);
 
   // Server check-in every 10 s; display countdown every second
   useEffect(() => {
@@ -477,43 +481,21 @@ export function VoiceInterviewPanel() {
       {phase === "result" && (
         <div className="space-y-4">
           {evaluation ? (
-            <div className="space-y-4 rounded-2xl border border-surface-border bg-surface p-5">
-              <p className="flex items-center gap-2 text-body-sm font-semibold text-ink-950">
-                <Sparkles size={16} className="text-brand-700" /> {l("Suhbat bahosi")}
-              </p>
-              <div className="grid grid-cols-3 gap-3 text-center">
-                {[
-                  { label: "Umumiy tayyorgarlik", value: evaluation.overall },
-                  { label: "Javoblar aniqligi", value: evaluation.accuracy },
-                  { label: "Mantiqiy izchillik", value: evaluation.coherence },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-2xl bg-surface-tint px-2 py-3">
-                    <p className="font-display text-[1.5rem] font-bold tabular-nums text-ink-950">{s.value}</p>
-                    <p className="text-caption text-ink-600">{l(s.label)}</p>
-                  </div>
-                ))}
-              </div>
-              {evaluation.summary && <p className="text-body-sm text-ink-700">{evaluation.summary}</p>}
-              {[
-                { title: "Yaxshi tomonlar", items: evaluation.strengths },
-                { title: "Xatolar tahlili", items: evaluation.mistakes ?? [] },
-                { title: "Yaxshilash kerak", items: evaluation.improvements },
-                { title: "Keyingi mashq uchun", items: evaluation.next_steps },
-              ]
-                .filter((g) => g.items.length)
-                .map((g) => (
-                  <div key={g.title}>
-                    <p className="mb-1.5 text-caption font-semibold uppercase tracking-[0.08em] text-ink-500">{l(g.title)}</p>
-                    <ul className="list-disc space-y-1 pl-5 text-body-sm text-ink-700">
-                      {g.items.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-            </div>
+            <VoiceReport
+              evaluation={evaluation}
+              secondsUsed={result.secondsUsed}
+              answered={result.answered}
+              remainingSeconds={status?.remainingSeconds ?? null}
+              subtitle={result.subtitle}
+            />
           ) : (
-            evalNote && <p className="rounded-2xl bg-surface-tint px-4 py-3 text-body-sm text-ink-700">{evalNote}</p>
+            <div className="space-y-2">
+              {evalNote && <p className="rounded-2xl bg-surface-tint px-4 py-3 text-body-sm text-ink-700">{evalNote}</p>}
+              <p className="text-caption text-ink-600">
+                {l("Davomiyligi")}: {mmss(result.secondsUsed)} · {l("Javob berilgan savollar")}: {result.answered}
+                {status ? ` · ${l("Qolgan ovozli daqiqalar")}: ${l("{n} daq", { n: Math.floor(status.remainingSeconds / 60) })}` : ""}
+              </p>
+            </div>
           )}
           <Button variant="secondary" onClick={() => setPhase("idle")}>
             {l("Yangi suhbat")}

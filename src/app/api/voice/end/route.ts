@@ -19,6 +19,7 @@ const bodySchema = z.object({
     .object({ audio_in: count, audio_cached: count, audio_out: count, text_in: count, text_cached: count, text_out: count })
     .nullable()
     .optional(),
+  reportLanguage: z.enum(["uz", "ru", "en"]).optional(),
 });
 
 /** POST { sessionId, transcript, usage } → ends the call (server clock) and returns the evaluation */
@@ -32,6 +33,7 @@ export async function POST(request: Request) {
   const result = await endVoiceSession(userId, parsed.data.sessionId, {
     transcript: parsed.data.transcript,
     usage: parsed.data.usage ?? null,
+    reportLanguage: parsed.data.reportLanguage,
   });
   if (!result.ok) {
     return Response.json({ error: VOICE_DENIED_MESSAGE[result.reason], reason: result.reason }, { status: VOICE_DENIED_STATUS[result.reason] });

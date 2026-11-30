@@ -1282,4 +1282,20 @@ export const DASHBOARD_PHRASES: PhraseTable = {
   "Biometrik, kamida 6 oy amal qilsin": { ru: "Биометрический, действителен минимум 6 месяцев", en: "Biometric, valid for at least 6 months" },
   /* ------------------------------------------------- Tool pages */
   "Shaxsiy kabinetda": { ru: "В личном кабинете", en: "In your account" },
+  /* ------------------------------------------------- Live voice interview report */
+  "Jonli intervyu hisoboti": { ru: "Отчёт о живом собеседовании", en: "Live interview report" },
+  "Davomiyligi": { ru: "Длительность", en: "Duration" },
+  "Javob berilgan savollar": { ru: "Отвечено вопросов", en: "Questions answered" },
+  "Qolgan ovozli daqiqalar": { ru: "Осталось голосовых минут", en: "Voice minutes left" },
+  "{n} daq": { ru: "{n} мин", en: "{n} min" },
+  "Mazmun": { ru: "Содержание", en: "Content" },
+  "Izchillik": { ru: "Согласованность", en: "Consistency" },
+  "Xavfli gap": { ru: "Рискованное заявление", en: "Risky statement" },
+  "Savol": { ru: "Вопрос", en: "Question" },
+  "Sizning javobingiz": { ru: "Ваш ответ", en: "Your answer" },
+  "Nega bu xato": { ru: "Почему это ошибка", en: "Why it's a mistake" },
+  "Yaxshiroq javob namunasi (intervyu tilida)": { ru: "Пример лучшего ответа (на языке собеседования)", en: "Better sample answer (in the interview language)" },
+  "Ovozni matnga aylantirishdagi ehtimoliy xatolar": { ru: "Возможные ошибки распознавания речи", en: "Possible speech-recognition errors" },
+  "Bular sizning xatoingiz deb hisoblanmadi va bahoga ta'sir qilmadi.": { ru: "Это не засчитано как ваши ошибки и не повлияло на оценку.", en: "These weren't counted as your mistakes and didn't affect the score." },
+  "Shaxsiy tayyorgarlik rejasi": { ru: "Личный план подготовки", en: "Personal preparation plan" },
 };

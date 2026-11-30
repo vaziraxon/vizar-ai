@@ -304,7 +304,7 @@ export async function heartbeatVoiceSession(userId: string, sessionId: string) {
 export async function endVoiceSession(
   userId: string,
   sessionId: string,
-  input: { transcript: TranscriptTurn[]; usage: RealtimeUsage | null }
+  input: { transcript: TranscriptTurn[]; usage: RealtimeUsage | null; reportLanguage?: VoiceLang }
 ): Promise<{ ok: true; secondsUsed: number; evaluation: VoiceEvaluation | null; evaluationSkipped?: string } | { ok: false; reason: VoiceDenied }> {
   const db = adminDb();
   if (!db) return { ok: false, reason: "not_configured" };
@@ -332,6 +332,7 @@ export async function endVoiceSession(
     const result = await evaluateInterview({
       transcript: input.transcript,
       language: row.language,
+      reportLanguage: input.reportLanguage ?? row.language,
       countryName: country?.name.en ?? row.destination,
       visaLabel: country?.visa ?? row.visa_kind,
       level: row.level,
