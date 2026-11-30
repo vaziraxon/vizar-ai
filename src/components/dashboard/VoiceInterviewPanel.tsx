@@ -259,6 +259,12 @@ export function VoiceInterviewPanel() {
       };
       mic.getAudioTracks().forEach((t) => pc.addTrack(t, mic));
       const channel = pc.createDataChannel("oai-events");
+      let model = "";
+      // The Realtime model waits for the user to speak first; without this the
+      // officer stayed silent and people hung up thinking it was broken
+      channel.onopen = () => {
+        if (model.startsWith("gpt-realtime")) channel.send(JSON.stringify({ type: "response.create" }));
+      };
       channel.onmessage = (e) => {
         try {
           onEvent(JSON.parse(e.data));
@@ -279,6 +285,7 @@ export function VoiceInterviewPanel() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Ovozli xizmatga ulanib bo'lmadi. Birozdan keyin qayta urinib ko'ring.");
       sessionRef.current = data.sessionId;
+      model = String(data.model ?? "");
       endsAtRef.current = Date.now() + data.remainingSeconds * 1000;
       setLeft(data.remainingSeconds);
       await pc.setRemoteDescription({ type: "answer", sdp: data.answerSdp });
