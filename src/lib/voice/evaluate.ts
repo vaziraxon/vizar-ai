@@ -128,6 +128,7 @@ const system = (report: VoiceLang, interview: VoiceLang) =>
     "Sample answers must use ONLY facts the applicant actually said. Never invent names, employers, jobs, salaries, amounts, dates, relatives, bookings or documents; write each missing fact as a [ ... ] placeholder.",
     "Judge only what is in the transcript. Do not claim to know whether the applicant is lying. Never predict whether a visa will be issued. Never repeat passport, ID or bank numbers.",
     "If the applicant barely spoke, give low scores and say so honestly.",
+    "The A-numbers are only for answer_no: never write them (A1, A5…) in any text field; describe the answer instead.",
     `The interview was in ${LANGUAGE[interview]}. Write every explanation (summary, strengths, reason, note, focus, action) in ${LANGUAGE[report]}; write better_answer in ${LANGUAGE[interview]}.`,
   ].join("\n");
 

@@ -110,8 +110,9 @@ export function VoiceReport({
 
       <div className="space-y-7 p-5">
         <div className="grid items-center gap-5 sm:grid-cols-[auto_1fr]">
-          <div className="flex justify-center">
-            <ScoreRing score={evaluation.overall} size={128} label={l("Umumiy tayyorgarlik")} />
+          <div className="flex flex-col items-center gap-1.5">
+            <ScoreRing score={evaluation.overall} size={128} />
+            <p className="text-caption font-semibold text-ink-600">{l("Umumiy tayyorgarlik")}</p>
           </div>
           <div className="space-y-3">
             <Bar label={l("Javoblar aniqligi")} value={evaluation.accuracy} />
