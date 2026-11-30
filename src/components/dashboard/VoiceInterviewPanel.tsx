@@ -86,6 +86,13 @@ export function VoiceInterviewPanel() {
   const usageRef = useRef<Usage>(emptyUsage());
   const endsAtRef = useRef(0);
   const endingRef = useRef(false);
+  const modelRef = useRef("");
+  /** What came back from OpenAI: sent with /end so a silent session can be explained (no transcript text in it) */
+  const diagRef = useRef<{ events: number; responses: number; channelOpen: boolean; problems: string[] }>({ events: 0, responses: 0, channelOpen: false, problems: [] });
+  const problem = (p: string) => {
+    const list = diagRef.current.problems;
+    if (list.length < 8) list.push(p.slice(0, 200));
+  };
 
   const loadStatus = useCallback(async () => {
     const res = await fetch("/api/voice/status", { cache: "no-store" }).catch(() => null);
@@ -105,7 +112,19 @@ export function VoiceInterviewPanel() {
 
   /** Events from both OpenAI backends (Realtime and Live) */
   const onEvent = (event: Record<string, unknown>) => {
+    diagRef.current.events++;
     switch (event.type) {
+      // Errors were ignored before, so a failing session just stayed silent
+      case "error": {
+        const err = (event.error ?? {}) as { code?: string; message?: string };
+        problem(`error: ${err.code ?? ""} ${err.message ?? ""}`);
+        break;
+      }
+      case "conversation.item.input_audio_transcription.failed": {
+        const err = (event.error ?? {}) as { message?: string };
+        problem(`transcription_failed: ${err.message ?? ""}`);
+        break;
+      }
       // gpt-realtime-2.1-mini
       case "conversation.item.input_audio_transcription.completed":
         addText("applicant", String(event.transcript ?? ""), false);
@@ -124,6 +143,12 @@ export function VoiceInterviewPanel() {
         setSpeaking(null);
         break;
       case "response.done": {
+        diagRef.current.responses++;
+        const resp = event.response as { status?: string; status_details?: { reason?: string; error?: { code?: string; message?: string } } } | undefined;
+        if (resp?.status && resp.status !== "completed") {
+          const d = resp.status_details;
+          problem(`response_${resp.status}: ${d?.reason ?? ""} ${d?.error?.code ?? ""} ${d?.error?.message ?? ""}`);
+        }
         const usage = (event.response as { usage?: Record<string, any> } | undefined)?.usage;
         if (usage) {
           const inD = usage.input_token_details ?? {};
@@ -174,8 +199,9 @@ export function VoiceInterviewPanel() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // The report comes back in the site language, whatever language the interview was in
-      body: JSON.stringify({ sessionId: id, transcript: transcriptRef.current.slice(0, 300), usage: usageRef.current, reportLanguage: language }),
+      body: JSON.stringify({ sessionId: id, transcript: transcriptRef.current.slice(0, 300), usage: usageRef.current, reportLanguage: language, diag: diagRef.current }),
     }).catch(() => null);
+    const silent = diagRef.current.responses === 0;
     const data = res?.ok ? await res.json() : null;
     setResult({
       secondsUsed: data?.secondsUsed ?? 0,
@@ -190,7 +216,9 @@ export function VoiceInterviewPanel() {
     setEvalNote(
       data?.evaluation
         ? null
-        : data?.evaluationSkipped === "too_short"
+        : silent
+          ? `${l("AI xodimi javob bermadi, shuning uchun baholash yo'q.")}${diagRef.current.problems[0] ? ` (${diagRef.current.problems[0]})` : ""}`
+          : data?.evaluationSkipped === "too_short"
           ? l("Baholash uchun suhbat juda qisqa bo'ldi.")
           : l("Baholashni hozir tayyorlab bo'lmadi.")
     );
@@ -204,6 +232,14 @@ export function VoiceInterviewPanel() {
   // Server check-in every 10 s; display countdown every second
   useEffect(() => {
     if (phase !== "live") return;
+    // The officer speaks first; if nothing at all comes back in 20 s the call is
+    // dead, so it is ended instead of silently using up the user's minutes
+    const watchdog = setTimeout(() => {
+      if (modelRef.current.startsWith("gpt-realtime") && diagRef.current.responses === 0) {
+        problem(diagRef.current.channelOpen ? "no_response_20s" : "channel_not_open_20s");
+        void finish();
+      }
+    }, 20_000);
     const tick = setInterval(() => {
       const s = (endsAtRef.current - Date.now()) / 1000;
       setLeft(s);
@@ -228,6 +264,7 @@ export function VoiceInterviewPanel() {
     };
     window.addEventListener("pagehide", onHide);
     return () => {
+      clearTimeout(watchdog);
       clearInterval(tick);
       clearInterval(beat);
       window.removeEventListener("pagehide", onHide);
@@ -243,6 +280,7 @@ export function VoiceInterviewPanel() {
     setEvalNote(null);
     transcriptRef.current = [];
     usageRef.current = emptyUsage();
+    diagRef.current = { events: 0, responses: 0, channelOpen: false, problems: [] };
     endingRef.current = false;
     setMuted(false);
     setPhase("connecting");
@@ -259,11 +297,11 @@ export function VoiceInterviewPanel() {
       };
       mic.getAudioTracks().forEach((t) => pc.addTrack(t, mic));
       const channel = pc.createDataChannel("oai-events");
-      let model = "";
       // The Realtime model waits for the user to speak first; without this the
       // officer stayed silent and people hung up thinking it was broken
       channel.onopen = () => {
-        if (model.startsWith("gpt-realtime")) channel.send(JSON.stringify({ type: "response.create" }));
+        diagRef.current.channelOpen = true;
+        if (modelRef.current.startsWith("gpt-realtime")) channel.send(JSON.stringify({ type: "response.create" }));
       };
       channel.onmessage = (e) => {
         try {
@@ -285,7 +323,7 @@ export function VoiceInterviewPanel() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Ovozli xizmatga ulanib bo'lmadi. Birozdan keyin qayta urinib ko'ring.");
       sessionRef.current = data.sessionId;
-      model = String(data.model ?? "");
+      modelRef.current = String(data.model ?? "");
       endsAtRef.current = Date.now() + data.remainingSeconds * 1000;
       setLeft(data.remainingSeconds);
       await pc.setRemoteDescription({ type: "answer", sdp: data.answerSdp });

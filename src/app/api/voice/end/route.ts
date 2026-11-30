@@ -20,6 +20,10 @@ const bodySchema = z.object({
     .nullable()
     .optional(),
   reportLanguage: z.enum(["uz", "ru", "en"]).optional(),
+  // What OpenAI sent back (counts and error messages only, no transcript text)
+  diag: z
+    .object({ events: count, responses: count, channelOpen: z.boolean(), problems: z.array(z.string().max(200)).max(8) })
+    .optional(),
 });
 
 /** POST { sessionId, transcript, usage } → ends the call (server clock) and returns the evaluation */
@@ -30,6 +34,8 @@ export async function POST(request: Request) {
   if (!limit.allowed) return Response.json({ error: "Juda ko'p urinish. Birozdan keyin qayta urinib ko'ring." }, { status: 429 });
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: VOICE_DENIED_MESSAGE.bad_request }, { status: 400 });
+  const diag = parsed.data.diag;
+  if (diag && (diag.responses === 0 || diag.problems.length)) console.warn("[voice] session diag", parsed.data.sessionId, JSON.stringify(diag));
   const result = await endVoiceSession(userId, parsed.data.sessionId, {
     transcript: parsed.data.transcript,
     usage: parsed.data.usage ?? null,

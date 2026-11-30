@@ -1297,5 +1297,6 @@ export const DASHBOARD_PHRASES: PhraseTable = {
   "Yaxshiroq javob namunasi (intervyu tilida)": { ru: "Пример лучшего ответа (на языке собеседования)", en: "Better sample answer (in the interview language)" },
   "Ovozni matnga aylantirishdagi ehtimoliy xatolar": { ru: "Возможные ошибки распознавания речи", en: "Possible speech-recognition errors" },
   "Bular sizning xatoingiz deb hisoblanmadi va bahoga ta'sir qilmadi.": { ru: "Это не засчитано как ваши ошибки и не повлияло на оценку.", en: "These weren't counted as your mistakes and didn't affect the score." },
+  "AI xodimi javob bermadi, shuning uchun baholash yo'q.": { ru: "ИИ-сотрудник не ответил, поэтому оценки нет.", en: "The AI officer didn't respond, so there is no evaluation." },
   "Shaxsiy tayyorgarlik rejasi": { ru: "Личный план подготовки", en: "Personal preparation plan" },
 };
