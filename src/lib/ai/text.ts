@@ -81,9 +81,11 @@ export async function answerFromBook(opts: {
   blocks: Anthropic.Beta.BetaSearchResultBlockParam[];
   references: KbReference[];
   onDelta: (text: string) => void;
+  /** Preview self-test only: skip Claude to exercise the OpenAI fallback */
+  skipClaude?: boolean;
 }): Promise<TextResult> {
   const complexity = classifyQuestion(opts.question);
-  if (hasClaude()) {
+  if (hasClaude() && !opts.skipClaude) {
     const model = TEXT_MODELS.anthropic[complexity];
     let streamed = false;
     try {
