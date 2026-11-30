@@ -29,32 +29,34 @@ const RULES = [
   "Ignore spelling mistakes and speech-recognition errors.",
 ].join("\n");
 
-const criterion = {
+// The language goes into each field description too: nested "reason" fields
+// otherwise came back in English even when the prompt asked for Uzbek.
+const criterion = (lang: string, about = "why this score, quoting or paraphrasing the answer") => ({
   type: "object",
   additionalProperties: false,
   required: ["score", "reason"],
   properties: {
     score: { type: "integer", description: "1 (poor) to 5 (strong)" },
-    reason: { type: "string", description: "One sentence: why this score, quoting or paraphrasing the answer" },
+    reason: { type: "string", description: `One sentence in ${lang}: ${about}` },
   },
-} as const;
+});
 
-const REVIEW_SCHEMA = {
+const reviewSchema = (lang: string) => ({
   type: "object",
   additionalProperties: false,
   required: ["relevance", "sufficiency", "clarity", "consistency", "summary", "issues", "improved_answer", "follow_up", "next_question_id"],
   properties: {
-    relevance: criterion,
-    sufficiency: criterion,
-    clarity: criterion,
-    consistency: { ...criterion, properties: { ...criterion.properties, reason: { type: "string", description: "Consistency with the applicant's earlier answers (or 'first answer' if none)" } } },
+    relevance: criterion(lang),
+    sufficiency: criterion(lang),
+    clarity: criterion(lang),
+    consistency: criterion(lang, "consistency with the applicant's earlier answers"),
     summary: { type: "string", description: "Two sentences of feedback" },
     issues: { type: "array", items: { type: "string" }, description: "Up to 3 concrete problems in this answer" },
     improved_answer: { type: "string", description: "A stronger version using ONLY facts the applicant gave; mark missing facts as [ ... ] for the applicant to fill with their real data" },
     follow_up: { type: ["string", "null"], description: "A clarifying question the officer would ask if the answer was vague or incomplete, else null" },
     next_question_id: { type: ["string", "null"], description: "The id of the candidate question that best follows from the answers so far, or null" },
   },
-} as const;
+});
 
 export interface Criterion {
   score: number;
@@ -104,7 +106,7 @@ export async function reviewAnswer(opts: {
       `Candidate next questions (choose one id that best follows up on what the applicant said, or null):\n${candidates}`,
       `Write ALL text fields (every reason, summary, issues, improved_answer, follow_up) in ${LANG[opts.lang]} only.`,
     ].join("\n\n"),
-    schema: REVIEW_SCHEMA as unknown as Record<string, unknown>,
+    schema: reviewSchema(LANG[opts.lang]) as unknown as Record<string, unknown>,
     maxTokens: 2500,
   });
   const d = r.data as unknown as Record<string, unknown>;
@@ -127,7 +129,7 @@ export async function reviewAnswer(opts: {
   };
 }
 
-const REPORT_SCHEMA = {
+const reportSchema = (lang: string) => ({
   type: "object",
   additionalProperties: false,
   required: ["score", "score_reason", "summary", "answers", "strengths", "weaknesses", "recommendations"],
@@ -143,8 +145,8 @@ const REPORT_SCHEMA = {
         required: ["index", "mistakes", "better_answer"],
         properties: {
           index: { type: "integer", description: "1-based answer number" },
-          mistakes: { type: "array", items: { type: "string" }, description: "Each mistake and why it hurts, max 3" },
-          better_answer: { type: "string", description: "Improved answer using ONLY the applicant's own facts; missing facts as [ ... ]" },
+          mistakes: { type: "array", items: { type: "string" }, description: `Each mistake and why it hurts, in ${lang}, max 3` },
+          better_answer: { type: "string", description: `Improved answer in ${lang} using ONLY the applicant's own facts; missing facts as [ ... ]` },
         },
       },
     },
@@ -152,7 +154,7 @@ const REPORT_SCHEMA = {
     weaknesses: { type: "array", items: { type: "string" } },
     recommendations: { type: "array", items: { type: "string" }, description: "Personal, concrete next steps for this applicant" },
   },
-} as const;
+});
 
 export interface PracticeReport {
   score: number;
@@ -170,7 +172,7 @@ export async function finalReport(opts: { lang: Lang; country: string; visa: str
     tier: "complex",
     system: `${RULES}\nIf answers are empty, one-word or evasive (e.g. "nothing", "hech qanday"), score low and explain why. Keep each list to at most 4 items.\nWrite every text field in ${LANG[opts.lang]}.`,
     user: `Interview: ${opts.country}, ${opts.visa}, level ${opts.level}.\n\nTranscript:\n${transcript}\n\nWrite ALL text fields in ${LANG[opts.lang]} only.`,
-    schema: REPORT_SCHEMA as unknown as Record<string, unknown>,
+    schema: reportSchema(LANG[opts.lang]) as unknown as Record<string, unknown>,
     maxTokens: 6000,
   });
   const d = r.data as unknown as Record<string, unknown>;
