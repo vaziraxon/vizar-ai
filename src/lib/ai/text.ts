@@ -57,7 +57,7 @@ async function answerWithOpenAI(question: string, blocks: Anthropic.Beta.BetaSea
   const model = TEXT_MODELS.openai[complexity];
   const res = await openai().responses.create({
     model,
-    instructions: `${SYSTEM_PROMPT}\n\nCite the numbered search results you use as [1], [2] right after the sentence they support. Do not cite anything else.`,
+    instructions: `${SYSTEM_PROMPT}\n\nCite the numbered search results you use as [1], [2] right after the sentence they support. Do not cite anything else.\nReply in the language the question is written in (Uzbek, Russian or English), even though the search results are mostly in Uzbek.`,
     input: `Search results:\n\n${contextText(blocks)}\n\nQuestion: ${question}`,
     max_output_tokens: complexity === "complex" ? 6000 : 2500,
   });
