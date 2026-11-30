@@ -935,7 +935,8 @@ export default function AiInterviewPage() {
                 <>
                   <p className="text-body-sm font-semibold text-ink-900">{l("AI tahlili")}</p>
                   <ul className="space-y-2">
-                    {CRITERIA.map((c) => (
+                    {/* Consistency needs earlier answers to compare with */}
+                    {CRITERIA.filter((c) => c.key !== "consistency" || turnsSoFar(current).length > 0).map((c) => (
                       <li key={c.key} className="rounded-2xl bg-surface-tint px-4 py-3">
                         <p className="flex items-center justify-between gap-3 text-body-sm font-semibold text-ink-900">
                           {l(c.label)}
