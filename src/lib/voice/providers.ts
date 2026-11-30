@@ -64,7 +64,13 @@ export async function startVoiceCall(opts: {
         input: {
           // The transcriber rejects "uz" (not in its language list) and the whole
           // call fails, so Uzbek is left to auto-detection; ru / en are pinned.
-          transcription: { model: "gpt-4o-mini-transcribe", ...(opts.language === "uz" ? {} : { language: opts.language }) },
+          // A free-text hint helps auto-detection and spelling for Uzbek (no extra cost)
+          transcription: {
+            model: "gpt-4o-mini-transcribe",
+            ...(opts.language === "uz"
+              ? { prompt: "O'zbek tilida viza intervyusi: ish, oila, safar maqsadi, pul, qaytish. Lotin yozuvida yozing." }
+              : { language: opts.language }),
+          },
           turn_detection: { type: "semantic_vad" },
         },
         output: { voice: VOICE },

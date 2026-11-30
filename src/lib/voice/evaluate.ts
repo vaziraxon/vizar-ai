@@ -71,7 +71,7 @@ const schema = (report: string, interview: string) => ({
     strengths: { type: "array", items: { type: "string" }, description: `Up to 4 short items in ${report}` },
     mistakes: {
       type: "array",
-      description: "Up to 5 REAL mistakes of the applicant (not speech-recognition errors), most important first",
+      description: "Up to 5 REAL mistakes of the applicant (not speech-recognition errors), most important first; at most ONE entry per answer — put all problems of that answer in its reason",
       items: {
         type: "object",
         additionalProperties: false,
@@ -143,6 +143,19 @@ const objects = (v: unknown) =>
   (Array.isArray(v) ? v : []).filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object");
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/**
+ * The question itself, without the greeting before it: an officer turn like
+ * "Hello, this is a practice interview… First question: why…? Tell me…"
+ * becomes "First question: why…? Tell me…"
+ */
+export function questionPart(text: string): string {
+  const q = text.indexOf("?");
+  if (text.length <= 140 || q < 0) return text;
+  const before = text.slice(0, q);
+  const cut = Math.max(before.lastIndexOf(". "), before.lastIndexOf("! "), before.lastIndexOf("… "));
+  return cut >= 0 ? text.slice(cut + 2).trim() : text;
+}
+
 /** Numbered answers, each with the officer question before it */
 export function answerPairs(transcript: TranscriptTurn[]): { question: string; answer: string }[] {
   const pairs: { question: string; answer: string }[] = [];
@@ -150,7 +163,7 @@ export function answerPairs(transcript: TranscriptTurn[]): { question: string; a
   for (const t of transcript) {
     const text = squash(t.text);
     if (!text) continue;
-    if (t.role === "officer") question = text;
+    if (t.role === "officer") question = questionPart(text);
     else pairs.push({ question, answer: text });
   }
   return pairs;
@@ -175,17 +188,28 @@ export function toEvaluation(raw: string, pairs: { question: string; answer: str
   }
   const pair = (n: unknown) => pairs[Math.round(Number(n)) - 1];
   const mistakes: VoiceMistake[] = [];
+  const byAnswer = new Map<number, VoiceMistake>();
   for (const m of objects(parsed.mistakes)) {
-    const p = pair(m.answer_no);
+    const no = Math.round(Number(m.answer_no));
+    const p = pair(no);
     const reason = str(m.reason, 400);
-    if (!p || !reason || mistakes.length >= 5) continue;
-    mistakes.push({
+    if (!p || !reason) continue;
+    // One card per answer: a second mistake on the same answer joins the first
+    const same = byAnswer.get(no);
+    if (same) {
+      same.reason = `${same.reason} ${reason}`.slice(0, 700);
+      continue;
+    }
+    if (mistakes.length >= 5) continue;
+    const entry: VoiceMistake = {
       question: p.question.slice(0, 400),
       answer: p.answer.slice(0, 600),
       kind: KINDS.includes(m.kind as MistakeKind) ? (m.kind as MistakeKind) : "content",
       reason,
       better_answer: str(m.better_answer, 800),
-    });
+    };
+    byAnswer.set(no, entry);
+    mistakes.push(entry);
   }
   const recognition_notes = objects(parsed.recognition_notes)
     .map((r) => ({ answer: pair(r.answer_no)?.answer.slice(0, 300) ?? "", note: str(r.note, 300) }))
