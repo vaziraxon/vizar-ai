@@ -150,3 +150,71 @@ export async function plainText(opts: { system: string; user: string; maxTokens?
   const usage = { input_tokens: res.usage?.input_tokens ?? 0, output_tokens: res.usage?.output_tokens ?? 0, cached_tokens: res.usage?.input_tokens_details?.cached_tokens ?? 0 };
   return { text: (res.output_text ?? "").trim(), provider: "openai" as const, model, inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, costUsd: openaiTextCost(model, usage) };
 }
+
+export interface JsonResult<T> {
+  data: T;
+  provider: "anthropic" | "openai";
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+/**
+ * Structured JSON answer: Claude (Haiku 5.5 for "simple", Opus 5.5 for
+ * "complex") with output_config.format, OpenAI (gpt-5.4-mini / gpt-5.5)
+ * with the same strict schema if Claude fails. The schema must be strict:
+ * every property required, additionalProperties false.
+ */
+export async function jsonCompletion<T>(opts: {
+  tier: Complexity;
+  system: string;
+  user: string;
+  schema: Record<string, unknown>;
+  maxTokens?: number;
+}): Promise<JsonResult<T>> {
+  const maxTokens = opts.maxTokens ?? (opts.tier === "complex" ? 8000 : 3000);
+  if (hasClaude()) {
+    try {
+      const model = TEXT_MODELS.anthropic[opts.tier];
+      const message = await new Anthropic({ timeout: 55_000, maxRetries: 1 }).messages.create({
+        model,
+        max_tokens: maxTokens,
+        output_config: { effort: "low", format: { type: "json_schema", schema: opts.schema } },
+        system: opts.system,
+        messages: [{ role: "user", content: opts.user }],
+      });
+      if (message.stop_reason !== "refusal" && message.stop_reason !== "max_tokens") {
+        const raw = message.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+        return {
+          data: JSON.parse(raw) as T,
+          provider: "anthropic",
+          model: message.model,
+          inputTokens: message.usage.input_tokens,
+          outputTokens: message.usage.output_tokens,
+          costUsd: claudeCost(message.model, message.usage),
+        };
+      }
+    } catch (error) {
+      console.error("[ai] Claude JSON failed, trying OpenAI", error instanceof Error ? error.message : error);
+    }
+  }
+  if (!hasOpenAI()) throw new Error("no AI provider answered");
+  const model = TEXT_MODELS.openai[opts.tier];
+  const res = await openai().responses.create({
+    model,
+    instructions: opts.system,
+    input: opts.user,
+    max_output_tokens: maxTokens,
+    text: { format: { type: "json_schema", name: "result", schema: opts.schema, strict: true } },
+  });
+  const usage = { input_tokens: res.usage?.input_tokens ?? 0, output_tokens: res.usage?.output_tokens ?? 0, cached_tokens: res.usage?.input_tokens_details?.cached_tokens ?? 0 };
+  return {
+    data: JSON.parse(res.output_text ?? "{}") as T,
+    provider: "openai",
+    model,
+    inputTokens: usage.input_tokens,
+    outputTokens: usage.output_tokens,
+    costUsd: openaiTextCost(model, usage),
+  };
+}

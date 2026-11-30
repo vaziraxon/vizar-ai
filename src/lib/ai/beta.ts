@@ -186,7 +186,9 @@ async function alertEditors(db: AdminDb, settings: AiSettings, spend: { day: Spe
   }
 }
 
-export type TextFeature = "kb_answer" | "doc_advice";
+/** Each counts as one of the day's AI answers; an interview practice (interview_report) counts once */
+export type TextFeature = "kb_answer" | "doc_advice" | "interview_report";
+export const TEXT_FEATURES: TextFeature[] = ["kb_answer", "doc_advice", "interview_report"];
 export type TextDenied = "not_configured" | "disabled" | "budget" | "daily_limit" | "free_limit";
 
 /** Uzbek source text shown instead of an AI answer */
@@ -223,7 +225,7 @@ export async function reserveText(userId: string, feature: TextFeature): Promise
   if (error || !row) return { ok: false, reason: "not_configured" };
 
   const base = () =>
-    db.from("ai_usage").select("id", { count: "exact", head: true }).eq("user_id", userId).in("feature", ["kb_answer", "doc_advice"]);
+    db.from("ai_usage").select("id", { count: "exact", head: true }).eq("user_id", userId).in("feature", TEXT_FEATURES);
   const { count: today } = await base().gte("created_at", tashkentDayStart(new Date()).toISOString());
   let refused: TextDenied | null = null;
   // The Free trial cap first: it tells the user what to do (choose a plan)
@@ -266,7 +268,7 @@ export async function recordUsage(
   row: {
     user_id: string;
     provider: "anthropic" | "openai";
-    feature: "voice_session" | "voice_eval";
+    feature: "voice_session" | "voice_eval" | "interview_turn";
     model: string;
     input_tokens?: number;
     output_tokens?: number;
