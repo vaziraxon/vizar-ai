@@ -1,48 +1,44 @@
 import "server-only";
-import Anthropic from "@anthropic-ai/sdk";
 import { resolveAiMode } from "@/lib/ai/mode";
+import { cancelText, finishText, reserveText } from "@/lib/ai/beta";
+import { plainText } from "@/lib/ai/text";
 import type { AiPayload } from "@/lib/document-check/score";
 
 /**
- * Optional Claude advice on top of the rule-based result. OFF unless both
- * KB_AI_MODE resolves to "live" (an ANTHROPIC_API_KEY is set) AND
- * DOCUMENT_CHECK_AI=on — so adding a key for the library never starts paid
- * document analyses by surprise. It only ever receives buildAiPayload()'s
+ * Optional AI advice on top of the rule-based result of the 4-option
+ * readiness test: Claude Haiku 5.5, OpenAI gpt-5.4-mini if Claude fails
+ * (src/lib/ai/text.ts). Counts as one of the user's AI answers (plan limits,
+ * budget: src/lib/ai/beta.ts). It only ever receives buildAiPayload()'s
  * fields: destination, visa type, document names, the chosen answers and
- * requirement texts from the visa book.
+ * requirement texts from the visa book — never a file.
  */
 export function documentCheckAiEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return resolveAiMode(env) === "live" && env.DOCUMENT_CHECK_AI === "on";
+  return resolveAiMode(env) === "live";
 }
 
-const MODEL = "claude-haiku-5-5";
+const LANGUAGE: Record<string, string> = { uz: "o'zbek (lotin)", ru: "rus", en: "ingliz" };
 
-const SYSTEM = [
-  "Sen VIZAR AI hujjat tayyorgarligi bo'yicha maslahatchisisan. O'zbek tilida, qisqa va aniq yoz.",
-  "Senga faqat foydalanuvchining o'zi tanlagan javoblari beriladi (A tayyor, B muammoli, C tayyorlanmoqda, D yo'q). Hech qanday hujjatni ko'rmagansan va tekshirmagansan.",
-  "Hech qachon 'hujjatingizni tekshirdim' dema. 'Siz bergan javoblarga ko'ra' deb yoz.",
-  "Faqat berilgan hujjatlar ro'yxati va kitob talablariga tayan; yangi talab o'ylab topma. 'verified: false' bo'lgan kitob talabini aniq talab sifatida emas, tekshirilishi kerak bo'lgan ma'lumot sifatida tilga ol.",
-  "Viza berilishi ehtimolini aytma va kafolat berma. Oxirida rasmiy elchixona yoki viza markazi saytini tekshirishni eslat.",
-  "Tuzilma: 1) qisqa xulosa, 2) birinchi navbatda qilinadigan 3 ta ish, 3) kitob talablariga nisbatan mumkin bo'lgan kamchiliklar.",
-].join("\n");
+const system = (lang: string) =>
+  [
+    `Sen VIZAR AI hujjat tayyorgarligi bo'yicha maslahatchisisan. ${LANGUAGE[lang] ?? LANGUAGE.uz} tilida, qisqa va aniq yoz.`,
+    "Senga faqat foydalanuvchining o'zi tanlagan javoblari beriladi (A tayyor, B muammoli, C tayyorlanmoqda, D yo'q). Hech qanday hujjatni ko'rmagansan va tekshirmagansan.",
+    "Hech qachon 'hujjatingizni tekshirdim' dema. 'Siz bergan javoblarga ko'ra' deb yoz.",
+    "Faqat berilgan hujjatlar ro'yxati va kitob talablariga tayan; yangi talab o'ylab topma. 'verified: false' bo'lgan kitob talabini aniq talab sifatida emas, tekshirilishi kerak bo'lgan ma'lumot sifatida tilga ol.",
+    "Viza berilishi ehtimolini aytma va kafolat berma. Oxirida rasmiy elchixona yoki viza markazi saytini tekshirishni eslat.",
+    "Tuzilma: 1) qisqa xulosa, 2) birinchi navbatda qilinadigan 3 ta ish, 3) kitob talablariga nisbatan mumkin bo'lgan kamchiliklar.",
+  ].join("\n");
 
-/** Claude's advice as plain text, or null when AI is off or the call fails */
-export async function adviseWithAi(payload: AiPayload): Promise<string | null> {
+/** Advice as plain text, or null when AI is off, the user is past a limit, or no provider answered */
+export async function adviseWithAi(payload: AiPayload, userId: string, lang: string): Promise<string | null> {
   if (!documentCheckAiEnabled()) return null;
+  const ticket = await reserveText(userId, "doc_advice");
+  if (!ticket.ok) return null;
   try {
-    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 30_000, maxRetries: 1 });
-    const message = await client.messages.create({
-      model: MODEL,
-      max_tokens: 1200,
-      system: SYSTEM,
-      messages: [{ role: "user", content: JSON.stringify(payload) }],
-    });
-    const text = message.content
-      .map((b) => (b.type === "text" ? b.text : ""))
-      .join("")
-      .trim();
-    return text || null;
+    const result = await plainText({ system: system(lang), user: JSON.stringify(payload) });
+    await finishText(ticket, result);
+    return result.text || null;
   } catch (error) {
+    await cancelText(ticket);
     console.error("[document-check] AI advice failed", error instanceof Error ? error.message : error);
     return null;
   }

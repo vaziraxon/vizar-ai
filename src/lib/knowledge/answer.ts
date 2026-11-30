@@ -4,7 +4,7 @@ import { ANSWER_MODEL } from "@/lib/ai/mode";
 import { buildReferences } from "./offline";
 import type { KbReference, KbRuleHit, KbSearchResult } from "./types";
 
-const SYSTEM_PROMPT = `You are VIZAR AI's visa consultant. You help people — mostly citizens of Uzbekistan — prepare visa applications, the way a careful professional consultant would.
+export const SYSTEM_PROMPT = `You are VIZAR AI's visa consultant. You help people — mostly citizens of Uzbekistan — prepare visa applications, the way a careful professional consultant would.
 
 Each question comes with search results from two places:
 - the VIZAR AI book "Viza olish bo‘yicha amaliy qo‘llanma" by Vaziraxon Zokirova (edition of 26 October 2026), split into passages labelled with chapter and section;
@@ -65,14 +65,19 @@ export function buildContext(result: KbSearchResult): {
   return { references: buildReferences(result), blocks };
 }
 
-export function createAnswerStream(client: Anthropic, question: string, blocks: Anthropic.Beta.BetaSearchResultBlockParam[]) {
+export function createAnswerStream(
+  client: Anthropic,
+  question: string,
+  blocks: Anthropic.Beta.BetaSearchResultBlockParam[],
+  model: string = ANSWER_MODEL
+) {
+  const strong = model === ANSWER_MODEL;
   return client.beta.messages.stream({
-    model: ANSWER_MODEL,
-    max_tokens: 16000,
-    output_config: { effort: "medium" },
-    // On a safety-classifier decline, retry server-side on Anthropic's recommended model.
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    model,
+    max_tokens: strong ? 16000 : 4000,
+    output_config: { effort: strong ? "medium" : "low" },
+    // Opus: on a safety-classifier decline, retry server-side on Anthropic's recommended model
+    ...(strong ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: [...blocks, { type: "text", text: question }] }],
   });
