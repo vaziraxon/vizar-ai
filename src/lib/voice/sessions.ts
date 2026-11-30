@@ -1,14 +1,15 @@
 import "server-only";
 import { PLAYBOOK_COUNTRIES } from "@/data/interview-playbook";
-import { adminDb, getAiSettings, isBetaUser, monthSpend, recordUsage, type AdminDb } from "@/lib/ai/beta";
+import { adminDb, budgetAllows, getAccess, getAiSettings, recordUsage, type AdminDb } from "@/lib/ai/beta";
 import {
   VOICE_MIN_START_SECONDS,
-  VOICE_WEEKLY_SECONDS,
+  VOICE_SESSION_MAX_SECONDS,
   closingTime,
   isStale,
   remainingVoiceSeconds,
-  tashkentNextWeekStart,
-  tashkentWeekStart,
+  sessionLength,
+  type AiAccess,
+  type AiPlan,
 } from "@/lib/ai/limits";
 import { voicePlanPerMinute, voiceSessionCost, type RealtimeUsage, type VoiceModel } from "@/lib/ai/pricing";
 import { evaluateInterview, type TranscriptTurn, type VoiceEvaluation } from "@/lib/voice/evaluate";
@@ -17,7 +18,9 @@ import { hangupVoiceCall, startVoiceCall, voiceConfigured } from "@/lib/voice/pr
 
 /**
  * Voice interview sessions, counted on the server (supabase/ai_beta.sql):
- *  - 15 minutes a week per user (Monday 00:00 Tashkent), wall-clock time
+ *  - voice time per plan for the whole subscription period (Standard 15,
+ *    Premium 30, Pro 60 min; VIP / testers by manual grant), wall-clock time
+ *  - one session lasts at most 15:00
  *  - one open session per user (a unique index in the database)
  *  - the browser checks in every 10 s; a silent browser, a closed tab or a
  *    session past its deadline is closed by the server, which also hangs up
@@ -51,10 +54,10 @@ export interface VoiceSessionRow {
 
 export type VoiceDenied =
   | "not_configured"
-  | "not_beta"
+  | "no_voice_plan"
   | "disabled"
   | "budget"
-  | "week_limit"
+  | "time_used"
   | "active_elsewhere"
   | "bad_request"
   | "provider_error"
@@ -93,25 +96,25 @@ export async function sweepStaleSessions(db: AdminDb, now = new Date(), userId?:
   }
 }
 
-async function weekRows(db: AdminDb, userId: string, now: Date) {
-  const { data } = await db
-    .from("voice_sessions")
-    .select(COLUMNS)
-    .eq("user_id", userId)
-    .gte("started_at", tashkentWeekStart(now).toISOString())
-    .order("started_at", { ascending: false })
-    .returns<VoiceSessionRow[]>();
+/** The user's sessions in the voice period, plus any open one */
+async function periodRows(db: AdminDb, userId: string, access: AiAccess) {
+  let query = db.from("voice_sessions").select(COLUMNS).eq("user_id", userId).order("started_at", { ascending: false }).limit(200);
+  if (access.periodStart) query = query.or(`started_at.gte.${access.periodStart},ended_at.is.null`);
+  const { data } = await query.returns<VoiceSessionRow[]>();
   return data ?? [];
 }
 
 export interface VoiceStatus {
   configured: boolean;
-  beta: boolean;
   enabled: boolean;
   model: VoiceModel;
-  weeklySeconds: number;
+  plan: AiPlan;
+  /** Voice time in the plan for the period (0 = the plan has none) */
+  allowanceSeconds: number;
   remainingSeconds: number;
-  resetsAt: string;
+  /** One session's maximum (15:00) */
+  sessionMaxSeconds: number;
+  periodEnd: string | null;
   active: { id: string; deadlineAt: string } | null;
   history: {
     id: string;
@@ -130,19 +133,20 @@ export async function getVoiceStatus(userId: string): Promise<VoiceStatus> {
   const db = adminDb();
   const base: VoiceStatus = {
     configured: false,
-    beta: false,
     enabled: false,
     model: "gpt-realtime-2.1-mini",
-    weeklySeconds: VOICE_WEEKLY_SECONDS,
+    plan: "free",
+    allowanceSeconds: 0,
     remainingSeconds: 0,
-    resetsAt: tashkentNextWeekStart(now).toISOString(),
+    sessionMaxSeconds: VOICE_SESSION_MAX_SECONDS,
+    periodEnd: null,
     active: null,
     history: [],
   };
   if (!db) return base;
-  const [settings, beta] = await Promise.all([getAiSettings(db), isBetaUser(db, userId)]);
+  const [settings, access] = await Promise.all([getAiSettings(db), getAccess(db, userId, now)]);
   await sweepStaleSessions(db, now, userId);
-  const rows = await weekRows(db, userId, now);
+  const rows = await periodRows(db, userId, access);
   const { data: past } = await db
     .from("voice_sessions")
     .select(COLUMNS)
@@ -155,10 +159,12 @@ export async function getVoiceStatus(userId: string): Promise<VoiceStatus> {
   return {
     ...base,
     configured: voiceConfigured(),
-    beta,
     enabled: settings.voice_enabled,
     model: settings.voice_model,
-    remainingSeconds: remainingVoiceSeconds(rows, now),
+    plan: access.plan,
+    allowanceSeconds: access.voiceSeconds,
+    remainingSeconds: remainingVoiceSeconds(rows, access, now),
+    periodEnd: access.periodEnd,
     active: open ? { id: open.id, deadlineAt: open.deadline_at } : null,
     history: (past ?? []).map((r) => ({
       id: r.id,
@@ -207,21 +213,23 @@ export async function startVoiceSession(
   if (!country) return { ok: false, reason: "bad_request" };
 
   const now = new Date();
-  const [settings, beta] = await Promise.all([getAiSettings(db), isBetaUser(db, userId)]);
-  if (!beta) return { ok: false, reason: "not_beta" };
+  const [settings, access] = await Promise.all([getAiSettings(db), getAccess(db, userId, now)]);
+  if (access.voiceSeconds <= 0) return { ok: false, reason: "no_voice_plan" };
   if (!settings.voice_enabled) return { ok: false, reason: "disabled" };
 
   await sweepStaleSessions(db, now);
-  const rows = await weekRows(db, userId, now);
+  const rows = await periodRows(db, userId, access);
   if (rows.some((r) => !r.ended_at)) return { ok: false, reason: "active_elsewhere" };
-  const remaining = remainingVoiceSeconds(rows, now);
-  if (remaining < VOICE_MIN_START_SECONDS) return { ok: false, reason: "week_limit" };
+  const remaining = remainingVoiceSeconds(rows, access, now);
+  if (remaining < VOICE_MIN_START_SECONDS) return { ok: false, reason: "time_used" };
+  // One session: what is left, at most 15:00
+  const length = sessionLength(remaining);
 
-  const spend = await monthSpend(db, now);
-  const planned = (remaining / 60) * voicePlanPerMinute(settings.voice_model);
-  if (spend.total + planned > settings.monthly_budget_usd) return { ok: false, reason: "budget" };
+  // The daily and monthly budget must cover this session at the planning rate
+  const planned = (length / 60) * voicePlanPerMinute(settings.voice_model);
+  if (!(await budgetAllows(db, settings, planned, now))) return { ok: false, reason: "budget" };
 
-  const deadline = new Date(now.getTime() + remaining * 1000);
+  const deadline = new Date(now.getTime() + length * 1000);
   const { data: row, error } = await db
     .from("voice_sessions")
     .insert({
@@ -251,7 +259,7 @@ export async function startVoiceSession(
     });
     const call = await startVoiceCall({ model: settings.voice_model, sdp: input.sdp, instructions, language: input.language });
     await db.from("voice_sessions").update({ remote_id: call.remoteId }).eq("id", row.id);
-    return { ok: true, sessionId: row.id, answerSdp: call.answerSdp, remainingSeconds: remaining, deadlineAt: row.deadline_at, model: settings.voice_model };
+    return { ok: true, sessionId: row.id, answerSdp: call.answerSdp, remainingSeconds: length, deadlineAt: row.deadline_at, model: settings.voice_model };
   } catch (error) {
     console.error("[voice] start failed", error instanceof Error ? error.message : error);
     await db
@@ -314,9 +322,9 @@ export async function endVoiceSession(
   // The evaluation is one Claude call, inside the monthly budget
   const applicantTurns = input.transcript.filter((t) => t.role === "applicant" && t.text.trim().length > 3);
   if (applicantTurns.length < 2) return { ok: true, secondsUsed, evaluation: null, evaluationSkipped: "too_short" };
-  if (!process.env.ANTHROPIC_API_KEY?.trim()) return { ok: true, secondsUsed, evaluation: null, evaluationSkipped: "not_configured" };
+  if (!process.env.ANTHROPIC_API_KEY?.trim() && !process.env.OPENAI_API_KEY?.trim()) return { ok: true, secondsUsed, evaluation: null, evaluationSkipped: "not_configured" };
   const settings = await getAiSettings(db);
-  if (!settings.claude_enabled || (await monthSpend(db, now)).total >= settings.monthly_budget_usd) {
+  if (!settings.claude_enabled || !(await budgetAllows(db, settings, 0, now))) {
     return { ok: true, secondsUsed, evaluation: null, evaluationSkipped: "budget" };
   }
   const country = PLAYBOOK_COUNTRIES.find((c) => c.code === row!.destination);
@@ -330,7 +338,7 @@ export async function endVoiceSession(
     });
     await recordUsage(db, {
       user_id: userId,
-      provider: "anthropic",
+      provider: result.provider,
       feature: "voice_eval",
       model: result.model,
       input_tokens: result.inputTokens,

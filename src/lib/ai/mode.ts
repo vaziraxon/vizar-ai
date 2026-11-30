@@ -28,7 +28,8 @@ export const AI_NOTICES = {
 
 export function resolveAiMode(env: Record<string, string | undefined> = process.env): AiMode {
   const isDev = env.NODE_ENV === "development";
-  const hasKey = Boolean(env.ANTHROPIC_API_KEY?.trim());
+  // Claude first, OpenAI as the fallback (src/lib/ai/text.ts): either key turns AI on
+  const hasKey = Boolean(env.ANTHROPIC_API_KEY?.trim() || env.OPENAI_API_KEY?.trim());
   const fallback: AiMode = isDev ? "mock" : "off";
   switch ((env.KB_AI_MODE ?? "").trim().toLowerCase()) {
     case "off":

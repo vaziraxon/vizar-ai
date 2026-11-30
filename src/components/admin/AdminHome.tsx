@@ -40,7 +40,7 @@ export function AdminHome({ state }: { state: AdminStatsState }) {
     { href: "/admin/users", icon: Users, title: "Foydalanuvchilar", note: s ? `${n(s.users)} ta, oxirgi 7 kunda +${n(s.users_7d)}` : "Kim ro‘yxatdan o‘tgan va qay darajada ishlayapti" },
     { href: "/admin/consultations", icon: UserCog, title: "Konsultatsiya so‘rovlari", note: s ? `${n(s.consultations_open)} ta javob kutmoqda` : "" },
     { href: "/admin/subscriptions", icon: Crown, title: "Obuna so‘rovlari", note: s ? `${n(s.subscription_requests_pending)} ta kutilmoqda` : "" },
-    { href: "/admin/ai", icon: Sparkles, title: "AI beta (25 kishi)", note: "Claude va ovozli suhbat: ro‘yxat, byudjet, xarajat" },
+    { href: "/admin/ai", icon: Sparkles, title: "AI boshqaruvi", note: "Byudjet, tarif limitlari, Claude va OpenAI xarajati" },
     {
       href: "/admin/testimonials",
       icon: MessageSquareQuote,

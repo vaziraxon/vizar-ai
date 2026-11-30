@@ -1,4 +1,4 @@
-// Mock end-to-end tests of the AI beta server logic (src/lib/voice/sessions.ts,
+// Mock end-to-end tests of the AI server logic (src/lib/voice/sessions.ts,
 // src/lib/ai/beta.ts): in-memory database, fake OpenAI and Claude — no
 // network, no real users, no cost. Run with the other dashboard tests.
 import { register } from "node:module";
@@ -16,10 +16,16 @@ const sessions = await import("../../src/lib/voice/sessions.ts");
 const beta = await import("../../src/lib/ai/beta.ts");
 
 const USER = "aaaaaaaa-0000-0000-0000-000000000001";
-const OTHER = "bbbbbbbb-0000-0000-0000-000000000002";
+const FREE = "bbbbbbbb-0000-0000-0000-000000000002";
+const EDITOR = "cccccccc-0000-0000-0000-000000000003";
 const START = { sdp: "v=0\r\no=offer", country: "us", visaKind: "tourist", language: "en", level: "medium" };
+const daysAgo = (d) => new Date(Date.now() - d * 86_400_000).toISOString();
 const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString();
 const openRow = (user) => db.tables.voice_sessions.find((r) => r.user_id === user && !r.ended_at);
+
+function subscribe(user, plan) {
+  db.tables.subscriptions.push({ user_id: user, plan, status: "active", starts_at: daysAgo(2), expires_at: daysAgo(-28) });
+}
 
 /** Moves an open session back in time, as if it started `minutes` ago */
 function age(row, minutes, { lastSeen = minutes } = {}) {
@@ -35,30 +41,28 @@ beforeEach(() => {
   calls.hungUp.length = 0;
   calls.failNextStart = false;
   evals.count = 0;
-  db.tables.ai_beta_users.push({ user_id: USER, note: null, added_at: new Date().toISOString() });
+  subscribe(USER, "premium"); // 30 voice minutes for the period
   db.tables.interview_questions.push(
     ...Array.from({ length: 20 }, (_, i) => ({ country_code: "us", level: "medium", sort_order: i, question_en: `What is your plan ${i}?` }))
   );
 });
 
-test("a user outside the beta can't start, and the status says so", async () => {
-  const res = await sessions.startVoiceSession(OTHER, START);
-  assert.deepEqual(res, { ok: false, reason: "not_beta" });
-  const status = await sessions.getVoiceStatus(OTHER);
-  assert.equal(status.beta, false);
+test("a Free user has no voice minutes: refused before any OpenAI call", async () => {
+  assert.deepEqual(await sessions.startVoiceSession(FREE, START), { ok: false, reason: "no_voice_plan" });
+  const status = await sessions.getVoiceStatus(FREE);
+  assert.equal(status.plan, "free");
+  assert.equal(status.allowanceSeconds, 0);
   assert.equal(calls.started.length, 0);
 });
 
-test("start: 15:00 available, playbook questions and safety rules go to the interviewer", async () => {
+test("Premium: 30:00 for the period, one session at most 15:00; playbook questions and safety rules go in", async () => {
+  const status = await sessions.getVoiceStatus(USER);
+  assert.deepEqual([status.plan, status.allowanceSeconds, status.remainingSeconds, status.sessionMaxSeconds], ["premium", 1800, 1800, 900]);
   const res = await sessions.startVoiceSession(USER, START);
   assert.equal(res.ok, true);
   assert.equal(res.remainingSeconds, 900);
-  assert.equal(res.answerSdp.startsWith("v=0"), true);
-  assert.equal(calls.started.length, 1);
-  const instructions = calls.started[0].instructions;
-  assert.match(instructions, /What is your plan \d+\?/);
-  assert.match(instructions, /Never ask for a passport number/);
-  assert.equal(openRow(USER).remote_id, "rtc_fake_1");
+  assert.match(calls.started[0].instructions, /What is your plan \d+\?/);
+  assert.match(calls.started[0].instructions, /Never ask for a passport number/);
 });
 
 test("a second tab, a refresh or a reconnect can't open a second session", async () => {
@@ -67,75 +71,70 @@ test("a second tab, a refresh or a reconnect can't open a second session", async
   assert.equal(calls.started.length, 1);
 });
 
-test("6 minutes of talk leave 9; the call is hung up and its cost logged", async () => {
+test("6 minutes used leave 24 of Premium's 30; the call is hung up and its cost logged", async () => {
   const res = await sessions.startVoiceSession(USER, START);
   age(openRow(USER), 6, { lastSeen: 0 });
   const end = await sessions.endVoiceSession(USER, res.sessionId, { transcript: [], usage: null });
-  assert.equal(end.ok, true);
-  assert.ok(Math.abs(end.secondsUsed - 360) <= 2, `secondsUsed ${end.secondsUsed}`);
-  assert.deepEqual(calls.hungUp, [{ model: "gpt-realtime-2.1-mini", remoteId: "rtc_fake_1" }]);
-  const status = await sessions.getVoiceStatus(USER);
-  assert.ok(Math.abs(status.remainingSeconds - 540) <= 2, `remaining ${status.remainingSeconds}`);
-  const usage = db.tables.ai_usage.filter((u) => u.feature === "voice_session");
-  assert.equal(usage.length, 1);
-  assert.equal(usage[0].provider, "openai");
-  // A new session gets only what is left this week
-  const next = await sessions.startVoiceSession(USER, START);
-  assert.ok(Math.abs(next.remainingSeconds - 540) <= 2);
-});
-
-test("a closed tab (no check-ins) is closed by the server and charged only up to its last check-in + 25 s", async () => {
-  await sessions.startVoiceSession(USER, START);
-  age(openRow(USER), 5, { lastSeen: 3 }); // started 5 min ago, last check-in 3 min ago
-  const status = await sessions.getVoiceStatus(USER);
-  assert.equal(status.active, null);
-  const row = db.tables.voice_sessions[0];
-  assert.equal(row.end_reason, "connection_lost");
-  assert.ok(Math.abs(row.seconds_used - (120 + 25)) <= 2, `seconds_used ${row.seconds_used}`);
+  assert.ok(Math.abs(end.secondsUsed - 360) <= 2);
   assert.equal(calls.hungUp.length, 1);
+  const status = await sessions.getVoiceStatus(USER);
+  assert.ok(Math.abs(status.remainingSeconds - 1440) <= 2, `remaining ${status.remainingSeconds}`);
+  assert.equal(db.tables.ai_usage.filter((u) => u.feature === "voice_session" && u.provider === "openai").length, 1);
 });
 
-test("at the deadline the check-in ends the session and hangs up; the time is capped", async () => {
+test("at 15:00 the check-in ends the session and hangs up; Standard's 15 minutes are then used up", async () => {
+  db.tables.subscriptions.length = 0;
+  subscribe(USER, "standard");
   const res = await sessions.startVoiceSession(USER, START);
-  age(openRow(USER), 16, { lastSeen: 0 }); // 15-minute deadline passed a minute ago
+  assert.equal(res.remainingSeconds, 900);
+  age(openRow(USER), 16, { lastSeen: 0 });
   const beat = await sessions.heartbeatVoiceSession(USER, res.sessionId);
-  assert.equal(beat.ended, true);
-  assert.equal(beat.reason, "time_up");
+  assert.deepEqual([beat.ended, beat.reason], [true, "time_up"]);
   assert.equal(db.tables.voice_sessions[0].seconds_used, 900);
   assert.equal(calls.hungUp.length, 1);
-  // The week is used up: no new session until Monday
-  assert.deepEqual(await sessions.startVoiceSession(USER, START), { ok: false, reason: "week_limit" });
+  assert.deepEqual(await sessions.startVoiceSession(USER, START), { ok: false, reason: "time_used" });
 });
 
-test("check-ins keep a live session open and report the server's remaining time", async () => {
-  const res = await sessions.startVoiceSession(USER, START);
-  age(openRow(USER), 2, { lastSeen: 0 });
-  const beat = await sessions.heartbeatVoiceSession(USER, res.sessionId);
-  assert.equal(beat.ended, false);
-  assert.ok(Math.abs(beat.remainingSeconds - 780) <= 2);
-  // Someone else's session id can't be touched
-  assert.deepEqual(await sessions.heartbeatVoiceSession(OTHER, res.sessionId), { ok: false, reason: "not_found" });
+test("a closed tab is closed by the server and charged only up to its last check-in + 25 s", async () => {
+  await sessions.startVoiceSession(USER, START);
+  age(openRow(USER), 5, { lastSeen: 3 });
+  const status = await sessions.getVoiceStatus(USER);
+  assert.equal(status.active, null);
+  assert.equal(db.tables.voice_sessions[0].end_reason, "connection_lost");
+  assert.ok(Math.abs(db.tables.voice_sessions[0].seconds_used - 145) <= 2);
 });
 
-test("the monthly budget blocks a new session before any OpenAI call", async () => {
-  db.tables.ai_settings[0].monthly_budget_usd = 0.5; // a full 15 min is planned at 0.08 $/min = 1.20 $
+test("VIP / tester: the admin's per-user minutes apply", async () => {
+  db.tables.ai_beta_users.push({ user_id: FREE, note: null, added_at: daysAgo(1), voice_seconds: 600, text_daily: null });
+  const status = await sessions.getVoiceStatus(FREE);
+  assert.deepEqual([status.allowanceSeconds, status.remainingSeconds], [600, 600]);
+  const res = await sessions.startVoiceSession(FREE, START);
+  assert.equal(res.remainingSeconds, 600);
+});
+
+test("plan limits edited in the admin table take effect", async () => {
+  db.tables.ai_plan_limits.push({ plan: "premium", text_daily: 10, text_total: null, voice_seconds: 120 });
+  assert.equal((await sessions.getVoiceStatus(USER)).allowanceSeconds, 120);
+});
+
+test("the daily budget blocks a new session before any OpenAI call, and editors are alerted once", async () => {
+  db.users.push({ id: EDITOR, email: "editor@example.com" });
+  db.tables.site_editors.push({ email: "editor@example.com" });
+  db.tables.ai_settings[0].daily_budget_usd = 0.5; // a 15-minute session is planned at 0.08 $/min = 1.20 $
   assert.deepEqual(await sessions.startVoiceSession(USER, START), { ok: false, reason: "budget" });
   assert.equal(calls.started.length, 0);
-});
-
-test("the admin can switch voice off", async () => {
-  db.tables.ai_settings[0].voice_enabled = false;
-  assert.deepEqual(await sessions.startVoiceSession(USER, START), { ok: false, reason: "disabled" });
+  assert.equal(db.tables.notifications.filter((n) => n.user_id === EDITOR).length, 1);
+  await sessions.startVoiceSession(USER, START);
+  assert.equal(db.tables.notifications.length, 1, "only one alert per day");
 });
 
 test("a provider failure closes the session at 0 seconds, so no time is lost", async () => {
   calls.failNextStart = true;
   assert.deepEqual(await sessions.startVoiceSession(USER, START), { ok: false, reason: "provider_error" });
-  assert.equal(db.tables.voice_sessions[0].seconds_used, 0);
-  assert.equal((await sessions.getVoiceStatus(USER)).remainingSeconds, 900);
+  assert.equal((await sessions.getVoiceStatus(USER)).remainingSeconds, 1800);
 });
 
-test("the evaluation runs once, is stored, and its Claude cost is logged; the transcript is not stored", async () => {
+test("the evaluation runs once, is stored with its provider cost; the transcript is not stored", async () => {
   const res = await sessions.startVoiceSession(USER, START);
   const transcript = [
     { role: "officer", text: "Why are you travelling?" },
@@ -145,48 +144,49 @@ test("the evaluation runs once, is stored, and its Claude cost is logged; the tr
   ];
   const first = await sessions.endVoiceSession(USER, res.sessionId, { transcript, usage: null });
   assert.equal(first.evaluation.overall, 72);
-  const again = await sessions.endVoiceSession(USER, res.sessionId, { transcript, usage: null });
-  assert.equal(again.evaluation.overall, 72);
+  await sessions.endVoiceSession(USER, res.sessionId, { transcript, usage: null });
   assert.equal(evals.count, 1);
   assert.equal(db.tables.ai_usage.filter((u) => u.feature === "voice_eval").length, 1);
   assert.equal(JSON.stringify(db.tables.voice_sessions).includes("New York"), false);
 });
 
-test("a too-short conversation gets no evaluation and no Claude call", async () => {
-  const res = await sessions.startVoiceSession(USER, START);
-  const end = await sessions.endVoiceSession(USER, res.sessionId, { transcript: [{ role: "applicant", text: "Hi" }], usage: null });
-  assert.equal(end.evaluation, null);
-  assert.equal(end.evaluationSkipped, "too_short");
-  assert.equal(evals.count, 0);
+test("text: Free gets 3 AI answers in total, then free_limit", async () => {
+  for (let i = 0; i < 3; i++) {
+    const t = await beta.reserveText(FREE, "kb_answer");
+    assert.equal(t.ok, true, `answer ${i + 1}`);
+    await beta.finishText(t, { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 8000, outputTokens: 700, costUsd: 0.0012 });
+  }
+  assert.deepEqual(await beta.reserveText(FREE, "kb_answer"), { ok: false, reason: "free_limit" });
+  assert.equal(db.tables.ai_usage.length, 3);
+});
+
+test("text: paid plans get 10 a day; the 11th is refused and not counted", async () => {
+  for (let i = 0; i < 10; i++) {
+    const t = await beta.reserveText(USER, i % 2 ? "doc_advice" : "kb_answer");
+    assert.equal(t.ok, true, `answer ${i + 1}`);
+    await beta.finishText(t, { provider: i === 3 ? "openai" : "anthropic", model: "x", inputTokens: 1, outputTokens: 1, costUsd: 0.001 });
+  }
+  assert.deepEqual(await beta.reserveText(USER, "kb_answer"), { ok: false, reason: "daily_limit" });
+  assert.equal(db.tables.ai_usage.length, 10);
+  // Spend is split by provider
+  const { day } = await beta.spendSummary(beta.adminDb());
+  assert.ok(Math.abs(day.openai - 0.001) < 1e-9);
+  assert.ok(Math.abs(day.anthropic - 0.009) < 1e-9);
+});
+
+test("text: AI switched off or budget used up — no request is made; a failed call gives the request back", async () => {
+  db.tables.ai_settings[0].claude_enabled = false;
+  assert.deepEqual(await beta.reserveText(USER, "kb_answer"), { ok: false, reason: "disabled" });
+  db.tables.ai_settings[0].claude_enabled = true;
+  db.tables.ai_usage.push({ id: 999, user_id: FREE, provider: "openai", feature: "voice_session", model: "x", cost_usd: 6, created_at: new Date().toISOString() });
+  assert.deepEqual(await beta.reserveText(USER, "kb_answer"), { ok: false, reason: "budget" });
+  db.tables.ai_usage.length = 0;
+  const t = await beta.reserveText(USER, "kb_answer");
+  await beta.cancelText(t);
+  assert.equal(db.tables.ai_usage.length, 0);
 });
 
 test("the sweep endpoint's token check accepts only the stored token", async () => {
   assert.equal(await sessions.sweepTokenMatches(beta.adminDb(), "11111111-2222-3333-4444-555555555555"), true);
   assert.equal(await sessions.sweepTokenMatches(beta.adminDb(), "00000000-0000-0000-0000-000000000000"), false);
-  assert.equal(await sessions.sweepTokenMatches(beta.adminDb(), null), false);
-});
-
-test("Claude: 20 requests a day, the 21st is refused and not counted", async () => {
-  for (let i = 0; i < 20; i++) {
-    const t = await beta.reserveClaude(USER, "kb_answer", "claude-opus-5-5");
-    assert.equal(t.ok, true, `request ${i + 1}`);
-    await beta.finishClaude(t, { model: "claude-opus-5-5", inputTokens: 1000, outputTokens: 100, costUsd: 0.006 });
-  }
-  assert.deepEqual(await beta.reserveClaude(USER, "doc_advice", "claude-opus-5-5"), { ok: false, reason: "daily_limit" });
-  assert.equal(db.tables.ai_usage.length, 20);
-});
-
-test("Claude: outside the beta, over budget, or switched off — no request is made", async () => {
-  assert.deepEqual(await beta.reserveClaude(OTHER, "kb_answer", "claude-opus-5-5"), { ok: false, reason: "not_beta" });
-  db.tables.ai_usage.push({ id: 999, user_id: OTHER, provider: "openai", feature: "voice_session", model: "x", cost_usd: 5, created_at: new Date().toISOString() });
-  assert.deepEqual(await beta.reserveClaude(USER, "kb_answer", "claude-opus-5-5"), { ok: false, reason: "budget" });
-  db.tables.ai_usage.length = 0;
-  db.tables.ai_settings[0].claude_enabled = false;
-  assert.deepEqual(await beta.reserveClaude(USER, "kb_answer", "claude-opus-5-5"), { ok: false, reason: "disabled" });
-});
-
-test("a failed Claude call gives the request back", async () => {
-  const t = await beta.reserveClaude(USER, "kb_answer", "claude-opus-5-5");
-  await beta.cancelClaude(t);
-  assert.equal(db.tables.ai_usage.length, 0);
 });

@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getRequestLanguage } from "@/lib/i18n/request-language";
 import { BOOK_COUNTRY, loadBookRules } from "@/lib/document-check/book";
 import { documentCheckAiEnabled } from "@/lib/document-check/ai";
-import { signedInUserInBeta } from "@/lib/ai/beta";
+import { aiTextAvailable } from "@/lib/ai/beta";
 import { matchDestinationSlug } from "@/lib/site/destination-match";
 import { visaKindFromType } from "@/lib/dashboard/checklist-template";
 import type { DestinationSlug } from "@/lib/site/registry";
@@ -45,9 +45,9 @@ export default async function DocumentCheckPage() {
     dests.forEach((d, i) => (bookRules[d] = loaded[i]));
   }
 
-  // Claude advice: only for AI beta users (and only where a key is set)
+  // AI advice: only where a key is set and AI is switched on (limits are checked per request)
   const userId = supabase ? (await supabase.auth.getUser()).data.user?.id : null;
-  const aiEnabled = documentCheckAiEnabled() && (await signedInUserInBeta(userId));
+  const aiEnabled = documentCheckAiEnabled() && (await aiTextAvailable(userId));
 
   return (
     <DashboardShell title={TITLE} subtitle={SUBTITLE}>

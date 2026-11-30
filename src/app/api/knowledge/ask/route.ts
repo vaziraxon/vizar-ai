@@ -1,12 +1,11 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
-import { AI_NOTICES, ANSWER_MODEL, resolveAiMode } from "@/lib/ai/mode";
-import { CLAUDE_DENIED_NOTICE, cancelClaude, finishClaude, reserveClaude } from "@/lib/ai/beta";
-import { claudeCost } from "@/lib/ai/pricing";
+import { AI_NOTICES, resolveAiMode } from "@/lib/ai/mode";
+import { TEXT_DENIED_NOTICE, cancelText, finishText, reserveText } from "@/lib/ai/beta";
+import { answerFromBook } from "@/lib/ai/text";
 import { searchKnowledge } from "@/lib/knowledge/search";
-import { assembleAnswer, buildContext, createAnswerStream } from "@/lib/knowledge/answer";
+import { buildContext } from "@/lib/knowledge/answer";
 import { buildReferences, mockAnswer, previewAnswer, retrievalAnswer } from "@/lib/knowledge/offline";
 import type { AskEvent } from "@/lib/knowledge/types";
 
@@ -25,11 +24,11 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Signed-in users only, 20 questions per 10 minutes.
  *
  * The answer generator follows resolveAiMode() (src/lib/ai/mode.ts):
- *   live — Claude, for AI beta users only (src/lib/ai/beta.ts: invited,
- *          20 requests a day, monthly budget); everyone else, and a beta
- *          user past a limit, gets the book passages with a notice. If the
- *          API fails (no credit, bad key, outage) the user still gets the
- *          book passages instead of an error
+ *   live — Claude (Haiku 5.5 simple / Opus 5.5 complex), OpenAI if Claude
+ *          fails (src/lib/ai/text.ts), within the plan's limits and the
+ *          budget (src/lib/ai/beta.ts: Free 3 in total, paid 10 a day); past
+ *          a limit, or when both providers fail, the user gets the book
+ *          passages with a notice instead of an error
  *   mock — development-only canned answer, streamed like the real one
  *   off  — book passages and official sources only; no paid call is made
  *
@@ -91,34 +90,31 @@ export async function POST(request: Request) {
           return;
         }
 
-        const ticket = await reserveClaude(user.id, "kb_answer", ANSWER_MODEL);
+        // Nothing in the book or the country rules: no AI call (no cost, nothing to make up)
+        if (!result.chunks.length && !result.rules.length) {
+          send({ type: "references", references: [] });
+          send({ type: "final", mode: "retrieval", notice: AI_NOTICES.off, ...retrievalAnswer(result) });
+          return;
+        }
+
+        const ticket = await reserveText(user.id, "kb_answer");
         if (!ticket.ok) {
           send({ type: "references", references: buildReferences(result) });
-          send({ type: "final", mode: "retrieval", notice: CLAUDE_DENIED_NOTICE[ticket.reason], ...retrievalAnswer(result) });
+          send({ type: "final", mode: "retrieval", notice: TEXT_DENIED_NOTICE[ticket.reason], ...retrievalAnswer(result) });
           return;
         }
 
         const { references, blocks } = buildContext(result);
         send({ type: "references", references });
         try {
-          const answer = createAnswerStream(new Anthropic(), question, blocks);
-          answer.on("text", (text) => send({ type: "delta", text }));
-          const message = await answer.finalMessage();
-          await finishClaude(ticket, {
-            model: message.model,
-            inputTokens: message.usage.input_tokens,
-            outputTokens: message.usage.output_tokens,
-            costUsd: claudeCost(message.model, message.usage),
-          });
-          send({ type: "final", mode: "ai", ...assembleAnswer(message, references) });
+          // Claude (cheap or strong model by question), OpenAI if Claude fails
+          const answer = await answerFromBook({ question, blocks, references, onDelta: (text) => send({ type: "delta", text }) });
+          await finishText(ticket, answer);
+          send({ type: "final", mode: "ai", markdown: answer.markdown, references: answer.references });
         } catch (error) {
-          await cancelClaude(ticket);
-          // No credit, revoked key, rate limit or outage: degrade to the free answer.
-          if (error instanceof Anthropic.APIError) {
-            console.error("[kb-ask] Anthropic API error", error.status, error.message);
-          } else {
-            console.error("[kb-ask] Anthropic call failed", error);
-          }
+          await cancelText(ticket);
+          // Neither provider answered: degrade to the free answer.
+          console.error("[kb-ask] no AI provider answered", error instanceof Error ? error.message : error);
           send({ type: "final", mode: "retrieval", notice: AI_NOTICES.liveFailed, ...retrievalAnswer(result) });
         }
       } catch (error) {

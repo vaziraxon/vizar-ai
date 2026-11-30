@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Mic, PhoneOff, ShieldAlert, Sparkles } from "lucide-react";
+import { Loader2, Mic, MicOff, PhoneOff, ShieldAlert, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useFormatDate, useL } from "@/components/i18n/L";
 import { useLanguage } from "@/lib/language-context";
@@ -26,16 +26,18 @@ type Evaluation = {
   coherence: number;
   summary: string;
   strengths: string[];
+  mistakes?: string[];
   improvements: string[];
   next_steps: string[];
 };
 type Status = {
   configured: boolean;
-  beta: boolean;
   enabled: boolean;
-  weeklySeconds: number;
+  plan: string;
+  allowanceSeconds: number;
   remainingSeconds: number;
-  resetsAt: string;
+  sessionMaxSeconds: number;
+  periodEnd: string | null;
   active: { id: string; deadlineAt: string } | null;
   history: { id: string; startedAt: string; seconds: number; destination: string; level: PlaybookLevel; language: Lang; overall: number | null; endReason: string | null }[];
 };
@@ -78,6 +80,13 @@ export function VoiceInterviewPanel() {
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const micRef = useRef<MediaStream | null>(null);
+  const [muted, setMuted] = useState(false);
+  /** Mute stops sending your voice; the session (and its timer) keeps running */
+  const toggleMic = () => {
+    const next = !muted;
+    micRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next));
+    setMuted(next);
+  };
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const sessionRef = useRef<string | null>(null);
   const transcriptRef = useRef<Turn[]>([]);
@@ -231,6 +240,7 @@ export function VoiceInterviewPanel() {
     transcriptRef.current = [];
     usageRef.current = emptyUsage();
     endingRef.current = false;
+    setMuted(false);
     setPhase("connecting");
     try {
       const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
@@ -315,26 +325,34 @@ export function VoiceInterviewPanel() {
           {l("Jonli ovozli suhbat")}
           <span className="rounded-pill bg-brand-50 px-2.5 py-0.5 text-caption font-semibold text-brand-700 ring-1 ring-brand-100">{l("Beta")}</span>
         </p>
-        <p className="text-body-sm text-ink-600">{l("AI elchixona xodimi rolida siz bilan ovozda gaplashadi. Haftasiga 15 daqiqa, bepul.")}</p>
+        <p className="text-body-sm text-ink-600">{l("AI elchixona xodimi rolida siz bilan jonli ovozda gaplashadi: javobingizni tinglab, keyingi savolni o'zi beradi.")}</p>
       </div>
     </div>
   );
 
-  if (!status.beta || !status.enabled) {
+  if (status.allowanceSeconds <= 0 || !status.enabled) {
     return (
       <div className="card mx-auto mb-6 max-w-2xl rounded-[28px] p-6 sm:p-8">
         {header}
         <p className="mt-4 rounded-2xl bg-surface-tint px-4 py-3 text-body-sm text-ink-700">
-          {status.beta
-            ? l("Ovozli suhbat vaqtincha to'xtatilgan.")
-            : l("Ovozli suhbat yopiq beta sinovida — faqat taklif qilingan 25 foydalanuvchi uchun.")}
+          {status.enabled ? (
+            <>
+              {l("Ovozli suhbat Standard (15 daqiqa), Premium (30 daqiqa) va Pro (60 daqiqa) tariflarida mavjud.")}{" "}
+              <a href="/dashboard/subscription" className="font-semibold text-brand-700 underline-offset-4 hover:underline">
+                {l("Tariflar")}
+              </a>
+            </>
+          ) : (
+            l("Ovozli suhbat vaqtincha to'xtatilgan.")
+          )}
         </p>
       </div>
     );
   }
 
+  // Before a session: time left in the plan; during it: this session's 15:00 timer
   const remaining = phase === "live" ? left : status.remainingSeconds;
-  const used = status.weeklySeconds - status.remainingSeconds;
+  const used = Math.max(0, status.allowanceSeconds - status.remainingSeconds);
   const countryName = (code: string) => PLAYBOOK_COUNTRIES.find((c) => c.code === code)?.name[lang] ?? code;
 
   return (
@@ -342,12 +360,14 @@ export function VoiceInterviewPanel() {
       {header}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface-tint px-4 py-3">
-        <span className="text-body-sm text-ink-700">{l("Bu hafta qolgan vaqt")}</span>
+        <span className="text-body-sm text-ink-700">{phase === "live" ? l("Suhbat taymeri") : l("Obuna muddati uchun qolgan vaqt")}</span>
         <span className="font-display text-[1.6rem] font-bold tabular-nums text-ink-950" aria-live="polite">
           {mmss(remaining)}
         </span>
         <span className="w-full text-caption text-ink-500">
-          {l("{used} ishlatildi · dushanba 00:00 da (Toshkent) 15:00 ga yangilanadi, qolgani o'tmaydi", { used: mmss(used) })}
+          {status.periodEnd
+            ? l("{used} ishlatildi · {total} dan · {date} gacha · bitta suhbat 15:00 gacha", { used: mmss(used), total: mmss(status.allowanceSeconds), date: formatDate(status.periodEnd) })
+            : l("{used} ishlatildi · {total} dan · bitta suhbat 15:00 gacha", { used: mmss(used), total: mmss(status.allowanceSeconds) })}
         </span>
       </div>
 
@@ -412,7 +432,7 @@ export function VoiceInterviewPanel() {
             <Mic size={18} /> {l("Ovozli suhbatni boshlash")}
           </Button>
           {status.remainingSeconds < 30 && (
-            <p className="text-body-sm text-ink-600">{l("Bu haftalik 15 daqiqangiz tugadi. Dushanba 00:00 da (Toshkent) yangilanadi.")}</p>
+            <p className="text-body-sm text-ink-600">{l("Tarifingizdagi ovozli suhbat vaqti tugadi. Yangi obuna bilan yana vaqt qo‘shiladi.")}</p>
           )}
           <p className="text-caption text-ink-500">
             {l("Mikrofon ruxsati so'raladi. Ovoz yozib olinmaydi. Pasport raqami, JShShIR yoki bank ma'lumotlarini aytmang.")}
@@ -437,9 +457,14 @@ export function VoiceInterviewPanel() {
               {speaking === "officer" ? l("Elchixona xodimi gapiryapti…") : speaking === "applicant" ? l("Sizni tinglayapti…") : l("Suhbat davom etmoqda")}
             </span>
           </div>
-          <Button variant="secondary" className="w-full sm:w-auto" onClick={() => void finish()}>
-            <PhoneOff size={18} /> {l("Suhbatni tugatish")}
-          </Button>
+          <div className="flex flex-wrap gap-3">
+            <Button variant="secondary" onClick={toggleMic} aria-pressed={muted}>
+              {muted ? <MicOff size={18} /> : <Mic size={18} />} {muted ? l("Mikrofonni yoqish") : l("Mikrofonni o'chirish")}
+            </Button>
+            <Button variant="secondary" onClick={() => void finish()}>
+              <PhoneOff size={18} /> {l("Suhbatni tugatish")}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -471,6 +496,7 @@ export function VoiceInterviewPanel() {
               {evaluation.summary && <p className="text-body-sm text-ink-700">{evaluation.summary}</p>}
               {[
                 { title: "Yaxshi tomonlar", items: evaluation.strengths },
+                { title: "Xatolar tahlili", items: evaluation.mistakes ?? [] },
                 { title: "Yaxshilash kerak", items: evaluation.improvements },
                 { title: "Keyingi mashq uchun", items: evaluation.next_steps },
               ]

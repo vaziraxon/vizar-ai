@@ -1164,6 +1164,24 @@ export const DASHBOARD_PHRASES: PhraseTable = {
   "AI beta sinovining oylik limiti tugadi. Kitobdan eng mos bo‘limlar ko‘rsatildi.": { ru: "Месячный лимит бета-теста ИИ исчерпан. Показаны наиболее подходящие разделы книги.", en: "The AI beta's monthly limit is used up. The most relevant book sections are shown." },
   "Bugungi 20 ta AI so‘rov limiti tugadi — ertaga soat 00:00 da (Toshkent) yangilanadi. Kitobdan eng mos bo‘limlar ko‘rsatildi.": { ru: "Лимит 20 запросов к ИИ на сегодня исчерпан — обновится завтра в 00:00 (Ташкент). Показаны наиболее подходящие разделы книги.", en: "Today's 20 AI requests are used up — they reset tomorrow at 00:00 (Tashkent). The most relevant book sections are shown." },
 
+  /* AI by plan: voice minutes per subscription, text limits */
+  "AI elchixona xodimi rolida siz bilan jonli ovozda gaplashadi: javobingizni tinglab, keyingi savolni o'zi beradi.": { ru: "ИИ в роли сотрудника посольства говорит с вами вживую: слушает ответ и сам задаёт следующий вопрос.", en: "An AI embassy officer talks with you live: it listens to your answer and asks the next question itself." },
+  "Ovozli suhbat Standard (15 daqiqa), Premium (30 daqiqa) va Pro (60 daqiqa) tariflarida mavjud.": { ru: "Голосовое собеседование есть в тарифах Standard (15 минут), Premium (30 минут) и Pro (60 минут).", en: "The voice interview comes with Standard (15 minutes), Premium (30 minutes) and Pro (60 minutes)." },
+  "Tariflar": { ru: "Тарифы", en: "Plans" },
+  "Suhbat taymeri": { ru: "Таймер собеседования", en: "Interview timer" },
+  "Obuna muddati uchun qolgan vaqt": { ru: "Осталось на срок подписки", en: "Left for your subscription period" },
+  "{used} ishlatildi · {total} dan · {date} gacha · bitta suhbat 15:00 gacha": { ru: "Использовано {used} из {total} · до {date} · одна сессия до 15:00", en: "{used} of {total} used · until {date} · one session up to 15:00" },
+  "{used} ishlatildi · {total} dan · bitta suhbat 15:00 gacha": { ru: "Использовано {used} из {total} · одна сессия до 15:00", en: "{used} of {total} used · one session up to 15:00" },
+  "Mikrofonni yoqish": { ru: "Включить микрофон", en: "Unmute microphone" },
+  "Mikrofonni o'chirish": { ru: "Выключить микрофон", en: "Mute microphone" },
+  "Xatolar tahlili": { ru: "Разбор ошибок", en: "Mistakes" },
+  "Tarifingizdagi ovozli suhbat vaqti tugadi. Yangi obuna bilan yana vaqt qo‘shiladi.": { ru: "Время голосовых собеседований по вашему тарифу закончилось. С новой подпиской время добавится.", en: "Your plan's voice interview time is used up. A new subscription adds more time." },
+  "Ovozli suhbat Standard, Premium va Pro tariflarida mavjud.": { ru: "Голосовое собеседование есть в тарифах Standard, Premium и Pro.", en: "The voice interview comes with Standard, Premium and Pro." },
+  "AI xizmatining limiti vaqtincha tugadi. Keyinroq qayta urinib ko'ring.": { ru: "Лимит ИИ-сервиса временно исчерпан. Попробуйте позже.", en: "The AI service limit is used up for now. Please try again later." },
+  "AI xizmatining limiti vaqtincha tugadi. Kitobdan eng mos bo‘limlar ko‘rsatildi.": { ru: "Лимит ИИ-сервиса временно исчерпан. Показаны наиболее подходящие разделы книги.", en: "The AI service limit is used up for now. The most relevant book sections are shown." },
+  "Bugungi AI savollar limiti tugadi — ertaga soat 00:00 da (Toshkent) yangilanadi. Kitobdan eng mos bo‘limlar ko‘rsatildi.": { ru: "Лимит вопросов к ИИ на сегодня исчерпан — обновится завтра в 00:00 (Ташкент). Показаны наиболее подходящие разделы книги.", en: "Today's AI questions are used up — they reset tomorrow at 00:00 (Tashkent). The most relevant book sections are shown." },
+  "Bepul 3 ta AI savol ishlatildi. Ko‘proq savol uchun tariflardan birini tanlang. Kitobdan eng mos bo‘limlar ko‘rsatildi.": { ru: "3 бесплатных вопроса к ИИ использованы. Для новых вопросов выберите тариф. Показаны наиболее подходящие разделы книги.", en: "Your 3 free AI questions are used. Choose a plan for more. The most relevant book sections are shown." },
+
   /* Overview 2.0 */
   "Hujjat yuklash vaqtincha yopiq.": { ru: "Загрузка документов временно закрыта.", en: "Document upload is temporarily closed." },
   "Yuklash vaqtincha yopiq": { ru: "Загрузка временно закрыта", en: "Upload temporarily closed" },

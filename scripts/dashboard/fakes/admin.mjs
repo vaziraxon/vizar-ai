@@ -4,14 +4,20 @@
 import { randomUUID } from "node:crypto";
 
 export const db = {
-  tables: { ai_beta_users: [], ai_settings: [], ai_usage: [], voice_sessions: [], interview_questions: [] },
+  tables: { ai_beta_users: [], ai_settings: [], ai_usage: [], voice_sessions: [], interview_questions: [], subscriptions: [], ai_plan_limits: [], site_editors: [], notifications: [] },
+  users: [],
   nextUsageId: 1,
   reset() {
     for (const k of Object.keys(this.tables)) this.tables[k] = [];
     this.nextUsageId = 1;
+    this.users = [];
     this.tables.ai_settings.push({
       id: 1,
       monthly_budget_usd: 5,
+      daily_budget_usd: 5,
+      alert_percent: 80,
+      alert_day: null,
+      alert_month: null,
       claude_enabled: true,
       voice_enabled: true,
       voice_model: "gpt-realtime-2.1-mini",
@@ -87,6 +93,31 @@ class Query {
     this.filters.push((r) => String(r[c]) >= String(v));
     return this;
   }
+  lte(c, v) {
+    this.filters.push((r) => String(r[c]) <= String(v));
+    return this;
+  }
+  gt(c, v) {
+    this.filters.push((r) => String(r[c]) > String(v));
+    return this;
+  }
+  // Only the shapes the code uses: "col.gte.value,col.is.null"
+  or(expr) {
+    const parts = expr.split(",").map((p) => {
+      const [col, op, ...rest] = p.split(".");
+      const val = rest.join(".");
+      if (op === "is" && val === "null") return (r) => r[col] === null || r[col] === undefined;
+      if (op === "gte") return (r) => String(r[col]) >= val;
+      throw new Error("fake or(): unsupported " + p);
+    });
+    this.filters.push((r) => parts.some((f) => f(r)));
+    return this;
+  }
+  upsert(values) {
+    this.op = "upsert";
+    this.values = Array.isArray(values) ? values : [values];
+    return this;
+  }
   in(c, list) {
     this.filters.push((r) => list.includes(r[c]));
     return this;
@@ -131,6 +162,13 @@ class Query {
         inserted.push(row);
       }
       data = inserted;
+    } else if (this.op === "upsert") {
+      for (const v of this.values) {
+        const found = table.find((r) => r.plan === v.plan);
+        if (found) Object.assign(found, v);
+        else table.push({ ...v });
+      }
+      data = this.values;
     } else if (this.op === "update") {
       data = this.rows();
       for (const r of data) Object.assign(r, this.values);
@@ -162,7 +200,10 @@ class Query {
   }
 }
 
-export const fakeClient = { from: (table) => new Query(table) };
+export const fakeClient = {
+  from: (table) => new Query(table),
+  auth: { admin: { listUsers: async () => ({ data: { users: db.users }, error: null }) } },
+};
 
 export function createAdminClient() {
   return fakeClient;

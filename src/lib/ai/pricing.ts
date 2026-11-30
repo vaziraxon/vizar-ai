@@ -9,6 +9,30 @@
  */
 
 export const CLAUDE_MODEL = "claude-opus-5-5";
+
+/** Text answers: a cheap model for simple questions, a strong one for complex ones */
+export const TEXT_MODELS = {
+  anthropic: { simple: "claude-haiku-5-5", complex: "claude-opus-5-5" },
+  openai: { simple: "gpt-5.4-mini", complex: "gpt-5.5" },
+} as const;
+
+/**
+ * OpenAI text prices, $ per 1M tokens (developers.openai.com/api/docs/pricing,
+ * 2026-11-30). Sources disagree on gpt-5.4-mini; the higher figure is used so
+ * the budget is never under-counted.
+ */
+const OPENAI_TEXT_PRICES: Record<string, { input: number; cachedInput: number; output: number }> = {
+  "gpt-5.4-mini": { input: 0.75, cachedInput: 0.075, output: 4.5 },
+  "gpt-5.5": { input: 5, cachedInput: 0.5, output: 30 },
+};
+
+export function openaiTextCost(model: string, usage: { input_tokens: number; output_tokens: number; cached_tokens?: number }): number {
+  const p = OPENAI_TEXT_PRICES[model] ?? OPENAI_TEXT_PRICES["gpt-5.5"]!;
+  const cached = Math.max(0, usage.cached_tokens ?? 0);
+  const fresh = Math.max(0, usage.input_tokens - cached);
+  return (p.input * fresh + p.cachedInput * cached + p.output * Math.max(0, usage.output_tokens)) / 1_000_000;
+}
+
 export const VOICE_MODELS = ["gpt-realtime-2.1-mini", "gpt-live-1"] as const;
 export type VoiceModel = (typeof VOICE_MODELS)[number];
 export const isVoiceModel = (v: unknown): v is VoiceModel => typeof v === "string" && (VOICE_MODELS as readonly string[]).includes(v);
