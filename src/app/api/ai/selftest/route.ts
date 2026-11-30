@@ -85,7 +85,7 @@ export async function POST(request: Request) {
     return Response.json({ case: which, provider: r.provider, model: r.model, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd, ms: Date.now() - started, evaluation: r.evaluation });
   }
 
-  const question = QUESTIONS[which];
+  const question = QUESTIONS[which as keyof typeof QUESTIONS];
   const result = await searchKnowledge(question, 8);
   const { references, blocks } = buildContext(result);
   try {
