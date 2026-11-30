@@ -62,7 +62,9 @@ export async function startVoiceCall(opts: {
       max_output_tokens: 1024,
       audio: {
         input: {
-          transcription: { model: "gpt-4o-mini-transcribe", language: opts.language },
+          // The transcriber rejects "uz" (not in its language list) and the whole
+          // call fails, so Uzbek is left to auto-detection; ru / en are pinned.
+          transcription: { model: "gpt-4o-mini-transcribe", ...(opts.language === "uz" ? {} : { language: opts.language }) },
           turn_detection: { type: "semantic_vad" },
         },
         output: { voice: VOICE },
